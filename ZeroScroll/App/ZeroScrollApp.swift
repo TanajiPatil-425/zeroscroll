@@ -1,0 +1,26 @@
+import SwiftUI
+
+@main
+@MainActor
+struct ZeroScrollApp: App {
+    @StateObject private var appState = AppState()
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some Scene {
+        WindowGroup {
+            ContentView()
+                .environmentObject(appState)
+                .preferredColorScheme(.dark)
+                .onChange(of: scenePhase, initial: true) { _, phase in
+                    switch phase {
+                    case .active:
+                        appState.startTracking()
+                    case .background, .inactive:
+                        appState.stopTracking()
+                    @unknown default:
+                        appState.stopTracking()
+                    }
+                }
+        }
+    }
+}

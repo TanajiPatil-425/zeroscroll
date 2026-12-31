@@ -1,0 +1,25 @@
+name: ZeroScroll
+options:
+  bundleIdPrefix: com.tanaji
+  deploymentTarget:
+    iOS: "17.0"
+
+targets:
+  ZeroScroll:
+    type: application
+    platform: iOS
+    sources:
+      - path: ZeroScroll
+        excludes:
+          - "**/*.md"
+    resources:
+      - path: ZeroScroll/Filters
+    settings:
+      base:
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: ZeroScroll
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+        INFOPLIST_KEY_UIBackgroundModes: audio

@@ -1,0 +1,281 @@
+import Combine
+import Foundation
+
+enum PlatformTab: String, CaseIterable, Identifiable {
+    case youtube
+    case instagram
+    case settings
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .youtube: "YouTube"
+        case .instagram: "Instagram"
+        case .settings: "Focus"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .youtube: "play.rectangle.fill"
+        case .instagram: "camera.fill"
+        case .settings: "slider.horizontal.3"
+        }
+    }
+}
+
+enum YouTubeStartPage: String, CaseIterable, Identifiable {
+    case subscriptions = "https://m.youtube.com/feed/subscriptions"
+    case search = "https://m.youtube.com/results?search_query="
+    case home = "https://m.youtube.com"
+
+    var id: Self { self }
+
+    var label: String {
+        switch self {
+        case .subscriptions: "Subscriptions"
+        case .search: "Search"
+        case .home: "Home"
+        }
+    }
+}
+
+enum InstagramStartPage: String, CaseIterable, Identifiable {
+    case dms = "https://www.instagram.com/direct/inbox/"
+    case following = "https://www.instagram.com/?variant=following"
+    case home = "https://www.instagram.com"
+
+    var id: Self { self }
+
+    var label: String {
+        switch self {
+        case .dms: "Messages"
+        case .following: "Following"
+        case .home: "Home"
+        }
+    }
+}
+
+@MainActor
+final class AppState: ObservableObject {
+    @Published var selectedTab: PlatformTab = .youtube
+
+    @Published var hideShorts = true {
+        didSet { defaults.set(hideShorts, forKey: Keys.hideShorts) }
+    }
+    @Published var hideYTRecommendations = true {
+        didSet { defaults.set(hideYTRecommendations, forKey: Keys.hideYTRecommendations) }
+    }
+    @Published var hideYTComments = false {
+        didSet { defaults.set(hideYTComments, forKey: Keys.hideYTComments) }
+    }
+    @Published var blockYTAds = true {
+        didSet { defaults.set(blockYTAds, forKey: Keys.blockYTAds) }
+    }
+    @Published var blockEndScreens = true {
+        didSet { defaults.set(blockEndScreens, forKey: Keys.blockEndScreens) }
+    }
+    @Published var stopAutoplay = true {
+        didSet { defaults.set(stopAutoplay, forKey: Keys.stopAutoplay) }
+    }
+    @Published var ytGrayscale = false {
+        didSet { defaults.set(ytGrayscale, forKey: Keys.ytGrayscale) }
+    }
+    @Published var ytStartPage: YouTubeStartPage = .subscriptions {
+        didSet { defaults.set(ytStartPage.rawValue, forKey: Keys.ytStartPage) }
+    }
+
+    @Published var hideReels = true {
+        didSet { defaults.set(hideReels, forKey: Keys.hideReels) }
+    }
+    @Published var blockIGAds = true {
+        didSet { defaults.set(blockIGAds, forKey: Keys.blockIGAds) }
+    }
+    @Published var hideIGStories = false {
+        didSet { defaults.set(hideIGStories, forKey: Keys.hideIGStories) }
+    }
+    @Published var hideIGComments = false {
+        didSet { defaults.set(hideIGComments, forKey: Keys.hideIGComments) }
+    }
+    @Published var hideIGHomeFeed = false {
+        didSet { defaults.set(hideIGHomeFeed, forKey: Keys.hideIGHomeFeed) }
+    }
+    @Published var hideIGReposts = false {
+        didSet { defaults.set(hideIGReposts, forKey: Keys.hideIGReposts) }
+    }
+    @Published var hideIGExplore = true {
+        didSet { defaults.set(hideIGExplore, forKey: Keys.hideIGExplore) }
+    }
+    @Published var hideIGSuggested = true {
+        didSet { defaults.set(hideIGSuggested, forKey: Keys.hideIGSuggested) }
+    }
+    @Published var igStartPage: InstagramStartPage = .dms {
+        didSet { defaults.set(igStartPage.rawValue, forKey: Keys.igStartPage) }
+    }
+
+    @Published var sessionCapMinutes = 20 {
+        didSet { defaults.set(sessionCapMinutes, forKey: Keys.sessionCapMinutes) }
+    }
+    @Published var sleepModeEnabled = false {
+        didSet { defaults.set(sleepModeEnabled, forKey: Keys.sleepModeEnabled) }
+    }
+    @Published var sleepStartHour = 22 {
+        didSet { defaults.set(sleepStartHour, forKey: Keys.sleepStartHour) }
+    }
+    @Published var sleepEndHour = 7 {
+        didSet { defaults.set(sleepEndHour, forKey: Keys.sleepEndHour) }
+    }
+    @Published var hardModeEnabled = false {
+        didSet { defaults.set(hardModeEnabled, forKey: Keys.hardModeEnabled) }
+    }
+
+    @Published var ytSecondsToday = 0 {
+        didSet { defaults.set(ytSecondsToday, forKey: Keys.ytSecondsToday) }
+    }
+    @Published var igSecondsToday = 0 {
+        didSet { defaults.set(igSecondsToday, forKey: Keys.igSecondsToday) }
+    }
+
+    private let defaults: UserDefaults
+    private var usageTimer: Timer?
+    @Published private(set) var isSessionActive = false
+
+    var isSleepModeActive: Bool {
+        guard sleepModeEnabled else { return false }
+
+        let hour = Calendar.current.component(.hour, from: Date())
+        if sleepStartHour < sleepEndHour {
+            return hour >= sleepStartHour && hour < sleepEndHour
+        }
+        return hour >= sleepStartHour || hour < sleepEndHour
+    }
+
+    var hardModeLocksActive: Bool {
+        hardModeEnabled && isSessionActive
+    }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+
+        hideShorts = defaults.object(forKey: Keys.hideShorts) as? Bool ?? true
+        hideYTRecommendations = defaults.object(forKey: Keys.hideYTRecommendations) as? Bool ?? true
+        hideYTComments = defaults.object(forKey: Keys.hideYTComments) as? Bool ?? false
+        blockYTAds = defaults.object(forKey: Keys.blockYTAds) as? Bool ?? true
+        blockEndScreens = defaults.object(forKey: Keys.blockEndScreens) as? Bool ?? true
+        stopAutoplay = defaults.object(forKey: Keys.stopAutoplay) as? Bool ?? true
+        ytGrayscale = defaults.object(forKey: Keys.ytGrayscale) as? Bool ?? false
+        ytStartPage = defaults.string(forKey: Keys.ytStartPage)
+            .flatMap(YouTubeStartPage.init(rawValue:)) ?? .subscriptions
+
+        hideReels = defaults.object(forKey: Keys.hideReels) as? Bool ?? true
+        blockIGAds = defaults.object(forKey: Keys.blockIGAds) as? Bool ?? true
+        hideIGStories = defaults.object(forKey: Keys.hideIGStories) as? Bool ?? false
+        hideIGComments = defaults.object(forKey: Keys.hideIGComments) as? Bool ?? false
+        hideIGHomeFeed = defaults.object(forKey: Keys.hideIGHomeFeed) as? Bool ?? false
+        hideIGReposts = defaults.object(forKey: Keys.hideIGReposts) as? Bool ?? false
+        hideIGExplore = defaults.object(forKey: Keys.hideIGExplore) as? Bool ?? true
+        hideIGSuggested = defaults.object(forKey: Keys.hideIGSuggested) as? Bool ?? true
+        igStartPage = defaults.string(forKey: Keys.igStartPage)
+            .flatMap(InstagramStartPage.init(rawValue:)) ?? .dms
+
+        sessionCapMinutes = defaults.object(forKey: Keys.sessionCapMinutes) as? Int ?? 20
+        sleepModeEnabled = defaults.object(forKey: Keys.sleepModeEnabled) as? Bool ?? false
+        sleepStartHour = defaults.object(forKey: Keys.sleepStartHour) as? Int ?? 22
+        sleepEndHour = defaults.object(forKey: Keys.sleepEndHour) as? Int ?? 7
+        hardModeEnabled = defaults.object(forKey: Keys.hardModeEnabled) as? Bool ?? false
+
+        let today = Self.todayIdentifier()
+        if defaults.string(forKey: Keys.usageDate) == today {
+            ytSecondsToday = defaults.integer(forKey: Keys.ytSecondsToday)
+            igSecondsToday = defaults.integer(forKey: Keys.igSecondsToday)
+        } else {
+            ytSecondsToday = 0
+            igSecondsToday = 0
+            defaults.set(today, forKey: Keys.usageDate)
+            defaults.set(0, forKey: Keys.ytSecondsToday)
+            defaults.set(0, forKey: Keys.igSecondsToday)
+        }
+    }
+
+    func startTracking() {
+        guard usageTimer == nil else { return }
+        isSessionActive = true
+        usageTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.recordUsageSecond()
+            }
+        }
+    }
+
+    func stopTracking() {
+        usageTimer?.invalidate()
+        usageTimer = nil
+        isSessionActive = false
+    }
+
+    func resetTodayUsage() {
+        ytSecondsToday = 0
+        igSecondsToday = 0
+        defaults.set(Self.todayIdentifier(), forKey: Keys.usageDate)
+    }
+
+    func formattedMinutes(for tab: PlatformTab) -> String {
+        let seconds: Int
+        switch tab {
+        case .youtube: seconds = ytSecondsToday
+        case .instagram: seconds = igSecondsToday
+        case .settings: seconds = 0
+        }
+        return "\(seconds / 60)m"
+    }
+
+    private func recordUsageSecond() {
+        let today = Self.todayIdentifier()
+        if defaults.string(forKey: Keys.usageDate) != today {
+            resetTodayUsage()
+        }
+
+        switch selectedTab {
+        case .youtube:
+            ytSecondsToday += 1
+        case .instagram:
+            igSecondsToday += 1
+        case .settings:
+            break
+        }
+    }
+
+    private static func todayIdentifier() -> String {
+        let components = Calendar.current.dateComponents([.era, .year, .month, .day], from: Date())
+        return "\(components.era ?? 1)-\(components.year ?? 0)-\(components.month ?? 0)-\(components.day ?? 0)"
+    }
+
+    private enum Keys {
+        static let hideShorts = "hideShorts"
+        static let hideYTRecommendations = "hideYTRecommendations"
+        static let hideYTComments = "hideYTComments"
+        static let blockYTAds = "blockYTAds"
+        static let blockEndScreens = "blockEndScreens"
+        static let stopAutoplay = "stopAutoplay"
+        static let ytGrayscale = "ytGrayscale"
+        static let ytStartPage = "ytStartPage"
+        static let hideReels = "hideReels"
+        static let blockIGAds = "blockIGAds"
+        static let hideIGStories = "hideIGStories"
+        static let hideIGComments = "hideIGComments"
+        static let hideIGHomeFeed = "hideIGHomeFeed"
+        static let hideIGReposts = "hideIGReposts"
+        static let hideIGExplore = "hideIGExplore"
+        static let hideIGSuggested = "hideIGSuggested"
+        static let igStartPage = "igStartPage"
+        static let sessionCapMinutes = "sessionCapMinutes"
+        static let sleepModeEnabled = "sleepModeEnabled"
+        static let sleepStartHour = "sleepStartHour"
+        static let sleepEndHour = "sleepEndHour"
+        static let hardModeEnabled = "hardModeEnabled"
+        static let ytSecondsToday = "ytSecondsToday"
+        static let igSecondsToday = "igSecondsToday"
+        static let usageDate = "usageDate"
+    }
+}
