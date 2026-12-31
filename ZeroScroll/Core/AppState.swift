@@ -27,7 +27,7 @@ enum PlatformTab: String, CaseIterable, Identifiable {
 
 enum YouTubeStartPage: String, CaseIterable, Identifiable {
     case subscriptions = "https://m.youtube.com/feed/subscriptions"
-    case search = "https://m.youtube.com/results?search_query="
+    case search = "https://m.youtube.com/results"
     case home = "https://m.youtube.com"
 
     var id: Self { self }
@@ -63,8 +63,11 @@ struct FilterHealthStatus: Equatable {
     let navSlots: Int
     let timestamp: Date
 
-    var summary: String {
-        "active • \(navSlots) nav slots"
+    func summary(at date: Date = Date()) -> String {
+        let age = date.timeIntervalSince(timestamp)
+        guard age >= 0, age < 5 * 60 else { return "Stale" }
+        let ageDescription = age < 60 ? "just now" : "\(Int(age / 60))m ago"
+        return "Active • \(navSlots) slots • \(ageDescription)"
     }
 }
 
@@ -246,6 +249,11 @@ final class AppState: ObservableObject {
         case .settings:
             break
         }
+    }
+
+    func resetSideloadRefreshDate() {
+        sideloadRefreshDate = Date()
+        defaults.set(sideloadRefreshDate, forKey: Keys.sideloadRefreshDate)
     }
 
     func startTracking() {

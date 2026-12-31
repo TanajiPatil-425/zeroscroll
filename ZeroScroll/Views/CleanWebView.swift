@@ -7,7 +7,7 @@ struct CleanWebViewActions {
     let goBack: () -> Void
     let goForward: () -> Void
     let goHome: () -> Void
-    let copyCurrentLink: () -> Void
+    let copyCurrentLink: () -> Bool
 }
 
 private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
@@ -33,6 +33,7 @@ struct CleanWebView: UIViewRepresentable {
 
     @Binding var canGoBack: Bool
     @Binding var canGoForward: Bool
+    @Binding var loadErrorMessage: String?
 
     var onActions: ((CleanWebViewActions) -> Void)?
 
@@ -42,6 +43,7 @@ struct CleanWebView: UIViewRepresentable {
         reloadToken: Int = 0,
         canGoBack: Binding<Bool> = .constant(false),
         canGoForward: Binding<Bool> = .constant(false),
+        loadErrorMessage: Binding<String?> = .constant(nil),
         onActions: ((CleanWebViewActions) -> Void)? = nil
     ) {
         self.platform = platform
@@ -49,6 +51,7 @@ struct CleanWebView: UIViewRepresentable {
         self.reloadToken = reloadToken
         _canGoBack = canGoBack
         _canGoForward = canGoForward
+        _loadErrorMessage = loadErrorMessage
         self.onActions = onActions
     }
 
@@ -81,6 +84,7 @@ struct CleanWebView: UIViewRepresentable {
         context.coordinator.platform = platform
         context.coordinator.startURL = configuredStartURL
         context.coordinator.reloadToken = reloadToken
+        context.coordinator.observeNavigationState(of: webView)
 
         onActions?(CleanWebViewActions(
             goBack: { [weak webView] in
@@ -96,8 +100,9 @@ struct CleanWebView: UIViewRepresentable {
                 webView.load(URLRequest(url: self.configuredStartURL))
             },
             copyCurrentLink: { [weak webView] in
-                guard let url = webView?.url else { return }
+                guard let url = webView?.url else { return false }
                 UIPasteboard.general.url = url
+                return true
             }
         ))
 
@@ -133,7 +138,7 @@ struct CleanWebView: UIViewRepresentable {
         if startURLChanged {
             webView.load(URLRequest(url: newStartURL))
         } else if reloadTokenChanged {
-            webView.reload()
+            coordinator.reloadClean(webView)
         } else if platformChanged || configurationChanged {
             coordinator.synchronizeConfiguration(in: webView)
         }
@@ -226,20 +231,28 @@ struct CleanWebView: UIViewRepresentable {
                 if (window.location.hostname !== "www.instagram.com") return;
                 var id = "zeroscroll-instagram-early-hide";
                 var selectors = [
-                    "a[href^='/reels']",
-                    "a[href^='/reel/']",
-                    "li:has(a[href^='/reels'])",
-                    "li:has(a[href^='/reel/'])",
-                    "section:has(a[href^='/reels'])",
-                    "section:has(a[href^='/reel/'])"
+                    "nav[role='navigation'] a[href^='/reels']",
+                    "nav[role='navigation'] a[href^='/reel/']",
+                    "[role='navigation'] a[href^='/reels']",
+                    "[role='navigation'] a[href^='/reel/']",
+                    "footer nav a[href^='/reels']",
+                    "footer nav a[href^='/reel/']",
+                    "nav[role='navigation'] li:has(a[href^='/reels'])",
+                    "nav[role='navigation'] li:has(a[href^='/reel/'])",
+                    "[role='navigation'] li:has(a[href^='/reels'])",
+                    "[role='navigation'] li:has(a[href^='/reel/'])"
                 ];
                 if (\(appState.hideIGExplore)) {
                     selectors.push(
-                        "a[href^='/explore']",
-                        "li:has(a[href^='/explore'])",
-                        "section:has(a[href^='/explore'])",
-                        "main [role='region']:has(a[href^='/explore'])"
+                        "nav[role='navigation'] a[href^='/explore']",
+                        "[role='navigation'] a[href^='/explore']",
+                        "footer nav a[href^='/explore']",
+                        "nav[role='navigation'] li:has(a[href^='/explore'])",
+                        "[role='navigation'] li:has(a[href^='/explore'])"
                     );
+                }
+                if (/^\/reels?(?:\/|$)/.test(window.location.pathname)) {
+                    selectors.push("main", "[role='main']");
                 }
                 var css = selectors.join(",") + "{display:none!important;}";
 
@@ -306,10 +319,48 @@ struct CleanWebView: UIViewRepresentable {
         private(set) var filterScript = ""
         private var lastSynchronizedSource: String?
         private var statusHandlerInstalled = false
+        private var backObservation: NSKeyValueObservation?
+        private var forwardObservation: NSKeyValueObservation?
+        private var lastNavigationFailed = false
 
         init(parent: CleanWebView) {
             self.parent = parent
             super.init()
+        }
+
+        deinit {
+            backObservation?.invalidate()
+            forwardObservation?.invalidate()
+        }
+
+        func observeNavigationState(of webView: WKWebView) {
+            guard backObservation == nil, forwardObservation == nil else { return }
+            backObservation = webView.observe(\.canGoBack, options: [.initial, .new]) {
+                [weak self, weak webView] _, _ in
+                Task { @MainActor [weak self, weak webView] in
+                    guard let self, let webView else { return }
+                    self.parent.canGoBack = webView.canGoBack
+                }
+            }
+            forwardObservation = webView.observe(\.canGoForward, options: [.initial, .new]) {
+                [weak self, weak webView] _, _ in
+                Task { @MainActor [weak self, weak webView] in
+                    guard let self, let webView else { return }
+                    self.parent.canGoForward = webView.canGoForward
+                }
+            }
+        }
+
+        func reloadClean(_ webView: WKWebView) {
+            let shouldLoadStartURL = lastNavigationFailed || webView.url == nil
+            lastNavigationFailed = false
+            parent.loadErrorMessage = nil
+            if shouldLoadStartURL {
+                guard let startURL else { return }
+                webView.load(URLRequest(url: startURL))
+            } else {
+                webView.reload()
+            }
         }
 
         func installMessageHandler(in userContentController: WKUserContentController) {
@@ -435,6 +486,8 @@ struct CleanWebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            lastNavigationFailed = false
+            parent.loadErrorMessage = nil
             updateNavigationState(webView)
         }
 
@@ -450,6 +503,7 @@ struct CleanWebView: UIViewRepresentable {
         ) {
             logNavigationError(error)
             updateNavigationState(webView)
+            showNavigationError(error)
         }
 
         func webView(
@@ -459,6 +513,7 @@ struct CleanWebView: UIViewRepresentable {
         ) {
             logNavigationError(error)
             updateNavigationState(webView)
+            showNavigationError(error)
         }
 
         private var parentStartURL: URL? {
@@ -510,6 +565,13 @@ struct CleanWebView: UIViewRepresentable {
         private func updateNavigationState(_ webView: WKWebView) {
             parent.canGoBack = webView.canGoBack
             parent.canGoForward = webView.canGoForward
+        }
+
+        private func showNavigationError(_ error: Error) {
+            let error = error as NSError
+            guard error.domain != NSURLErrorDomain || error.code != NSURLErrorCancelled else { return }
+            lastNavigationFailed = true
+            parent.loadErrorMessage = "Can’t load this page. Check your connection and retry."
         }
 
         private func logNavigationError(_ error: Error) {

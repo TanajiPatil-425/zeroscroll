@@ -5,6 +5,7 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject private var appState: AppState
     @AppStorage("zeroscroll.showWhyCard") private var showWhyCard = true
+    @State private var sideloadRefreshWasReset = false
     let onReloadClean: () -> Void
 
     var body: some View {
@@ -100,30 +101,52 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    LabeledContent(
-                        "Instagram",
-                        value: appState.instagramFilterStatus?.summary ?? "Waiting for status"
-                    )
-                    LabeledContent(
-                        "YouTube",
-                        value: appState.youtubeFilterStatus?.summary ?? "Waiting for status"
-                    )
+                    TimelineView(.periodic(from: .now, by: 30)) { context in
+                        VStack(spacing: 0) {
+                            LabeledContent(
+                                "Instagram",
+                                value: appState.instagramFilterStatus?.summary(at: context.date)
+                                    ?? "Waiting for status"
+                            )
+                            LabeledContent(
+                                "YouTube",
+                                value: appState.youtubeFilterStatus?.summary(at: context.date)
+                                    ?? "Waiting for status"
+                            )
+                        }
+                    }
 
                     Button(action: onReloadClean) {
                         Label("Reload Clean", systemImage: "arrow.clockwise")
                     }
 
-                    LabeledContent(
-                        "Sideload Refresh",
-                        value: "\(appState.daysSinceSideloadRefresh) " +
-                            (appState.daysSinceSideloadRefresh == 1
-                             ? "day since update"
-                             : "days since update")
-                    )
+                    LabeledContent {
+                        HStack(spacing: 8) {
+                            Text("Estimate: \(appState.daysSinceSideloadRefresh) " +
+                                (appState.daysSinceSideloadRefresh == 1
+                                 ? "day since refresh"
+                                 : "days since refresh"))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            Button(sideloadRefreshWasReset ? "Refreshed Today" : "Reset") {
+                                appState.resetSideloadRefreshDate()
+                                sideloadRefreshWasReset = true
+                            }
+                            .font(.caption)
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                            .accessibilityLabel(
+                                sideloadRefreshWasReset
+                                    ? "Sideload refresh estimate reset today"
+                                    : "Reset sideload refresh estimate to today"
+                            )
+                        }
+                    } label: {
+                        Text("Sideload Refresh")
+                    }
 
-                    Text(appState.daysSinceSideloadRefresh >= 5
-                         ? "Refresh soon to avoid interruption."
-                         : "Free Apple ID builds may need refreshing after 7 days.")
+                    Text("Estimate based on this app build; same-build re-signing is not detected " +
+                         "automatically. Free Apple ID certificates commonly expire after 7 days.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 } header: {

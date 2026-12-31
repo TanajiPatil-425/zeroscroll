@@ -16,12 +16,11 @@
     var styleId = "zeroscroll-instagram-filter-style";
     var homeFeedAttribute = "data-zeroscroll-instagram-hide-home-feed";
     var navigationSelector = [
-        'nav[role="navigation"]',
+        'nav[role="navigation"]:has(a[href^="/direct/inbox"])',
         '[role="navigation"]:has(a[href^="/direct/inbox"])',
         "footer nav",
         'footer [role="navigation"]',
-        'nav:has(a[href^="/direct/inbox"])',
-        '[role="navigation"]:has(a[href^="/direct/inbox"])'
+        'nav:has(a[href^="/direct/inbox"])'
     ].join(",");
     var state = window.__ZEROSCROLL_INSTAGRAM_FILTER__;
 
@@ -29,7 +28,7 @@
         state = {
             observer: null,
             resizeObserver: null,
-            observedBars: new WeakSet(),
+            observedElements: new Set(),
             scheduleTimer: null,
             waitingForDocument: false,
             navigationHooksInstalled: false,
@@ -54,6 +53,19 @@
                     "justify-items:center!important;" +
                     "width:100%!important;}";
                 css += ':is(' + navigationSelector + ') > :is(div,a,button,li):not([' +
+                    marker + '="true"])' + "{" +
+                    "width:100%!important;" +
+                    "min-width:0!important;" +
+                    "flex:none!important;" +
+                    "margin:0!important;}";
+                css += '[data-zeroscroll-instagram-nav-grid="true"]{' +
+                    "display:grid!important;" +
+                    "grid-auto-flow:column!important;" +
+                    "grid-auto-columns:minmax(0,1fr)!important;" +
+                    "align-items:center!important;" +
+                    "justify-items:center!important;" +
+                    "width:100%!important;}";
+                css += '[data-zeroscroll-instagram-nav-grid="true"] > :not([' +
                     marker + '="true"])' + "{" +
                     "width:100%!important;" +
                     "min-width:0!important;" +
@@ -122,6 +134,29 @@
                             slots.add(slot);
                         });
                     return slots.size;
+                }
+
+                function slotListContainer(navigation) {
+                    var container = navigation;
+                    for (var depth = 0; depth < 5; depth += 1) {
+                        var visibleChildren = Array.from(container.children).filter(function (child) {
+                            return window.getComputedStyle(child).display !== "none";
+                        });
+                        if (visibleChildren.length !== 1) break;
+
+                        var wrapper = visibleChildren[0];
+                        var slotChildren = Array.from(wrapper.children).filter(function (child) {
+                            return window.getComputedStyle(child).display !== "none" &&
+                                (child.matches("a, button, li, [role='tab'], [role='link']") ||
+                                    child.querySelector("a, button, [role='tab'], [role='link']"));
+                        });
+                        if (slotChildren.length < 2) {
+                            container = wrapper;
+                            continue;
+                        }
+                        return wrapper;
+                    }
+                    return null;
                 }
 
                 function labelOf(element) {
@@ -262,11 +297,30 @@
                 }
 
                 var navigationBars = document.querySelectorAll(navigationSelector);
+                var observedNow = new Set(navigationBars);
+                navigationBars.forEach(function (navigation) {
+                    var slotList = slotListContainer(navigation);
+                    if (slotList) {
+                        slotList.setAttribute("data-zeroscroll-instagram-nav-grid", "true");
+                        observedNow.add(slotList);
+                    }
+                });
+                document.querySelectorAll("[data-zeroscroll-instagram-nav-grid]").forEach(function (element) {
+                    if (!observedNow.has(element)) {
+                        element.removeAttribute("data-zeroscroll-instagram-nav-grid");
+                    }
+                });
                 if (state.resizeObserver) {
-                    navigationBars.forEach(function (navigation) {
-                        if (state.observedBars.has(navigation)) return;
-                        state.observedBars.add(navigation);
-                        state.resizeObserver.observe(navigation);
+                    state.observedElements.forEach(function (element) {
+                        if (!element.isConnected || !observedNow.has(element)) {
+                            state.resizeObserver.unobserve(element);
+                            state.observedElements.delete(element);
+                        }
+                    });
+                    observedNow.forEach(function (element) {
+                        if (state.observedElements.has(element)) return;
+                        state.observedElements.add(element);
+                        state.resizeObserver.observe(element);
                     });
                 }
 
@@ -326,11 +380,7 @@
                     state.resizeObserver = new ResizeObserver(function () {
                         state.schedule();
                     });
-                    document.querySelectorAll(navigationSelector).forEach(function (navigation) {
-                        if (state.observedBars.has(navigation)) return;
-                        state.observedBars.add(navigation);
-                        state.resizeObserver.observe(navigation);
-                    });
+                    state.apply();
                 }
                 if (!state.observer) {
                     state.observer = new MutationObserver(function () {

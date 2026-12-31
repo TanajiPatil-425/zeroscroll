@@ -12,6 +12,10 @@ struct ContentView: View {
     @State private var youtubeReloadToken = 0
     @State private var instagramReloadToken = 0
     @State private var lastActivePlatform: PlatformTab = .youtube
+    @State private var youtubeLoadErrorMessage: String?
+    @State private var instagramLoadErrorMessage: String?
+    @State private var copiedPlatform: PlatformTab?
+    @State private var copiedFeedbackID = UUID()
     @State private var youtubeActions: CleanWebViewActions?
     @State private var instagramActions: CleanWebViewActions?
 
@@ -56,14 +60,20 @@ struct ContentView: View {
                 }
 
                 if let platform = activePlatform {
-                    Text("\(platform == .youtube ? "YT" : "IG") • \(appState.formattedMinutes(for: platform))")
+                    Text(copiedPlatform == platform
+                         ? "Copied"
+                         : "\(platform == .youtube ? "YT" : "IG") • \(appState.formattedMinutes(for: platform))")
                         .font(.system(size: 11, weight: .semibold, design: .rounded))
                         .foregroundStyle(.white.opacity(0.82))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 7)
                         .background(Color.white.opacity(0.08), in: Capsule())
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .accessibilityLabel(
-                            "\(platform.title), \(appState.formattedMinutes(for: platform)) used today"
+                            copiedPlatform == platform
+                                ? "Link copied"
+                                : "\(platform.title), \(appState.formattedMinutes(for: platform)) used today"
                         )
                 }
             }
@@ -71,6 +81,12 @@ struct ContentView: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 6)
         .background(Color.black)
+        .task(id: copiedFeedbackID) {
+            guard copiedPlatform != nil else { return }
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard !Task.isCancelled else { return }
+            copiedPlatform = nil
+        }
     }
 
     private var platformContent: some View {
@@ -81,6 +97,7 @@ struct ContentView: View {
                 reloadToken: youtubeReloadToken,
                 canGoBack: $youtubeCanGoBack,
                 canGoForward: $youtubeCanGoForward,
+                loadErrorMessage: $youtubeLoadErrorMessage,
                 onActions: { actions in
                     Task { @MainActor in youtubeActions = actions }
                 }
@@ -95,6 +112,7 @@ struct ContentView: View {
                 reloadToken: instagramReloadToken,
                 canGoBack: $instagramCanGoBack,
                 canGoForward: $instagramCanGoForward,
+                loadErrorMessage: $instagramLoadErrorMessage,
                 onActions: { actions in
                     Task { @MainActor in instagramActions = actions }
                 }
@@ -109,6 +127,16 @@ struct ContentView: View {
                 })
             } else if isLocked {
                 lockOverlay
+            } else if appState.selectedTab == .youtube,
+                      let message = youtubeLoadErrorMessage {
+                loadErrorView(message) {
+                    reloadClean(.youtube)
+                }
+            } else if appState.selectedTab == .instagram,
+                      let message = instagramLoadErrorMessage {
+                loadErrorView(message) {
+                    reloadClean(.instagram)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -148,6 +176,30 @@ struct ContentView: View {
         .accessibilityElement(children: .contain)
     }
 
+    private func loadErrorView(_ message: String, retry: @escaping () -> Void) -> some View {
+        VStack(spacing: 12) {
+            Image(systemName: "wifi.slash")
+                .font(.system(size: 28, weight: .regular))
+                .foregroundStyle(.white.opacity(0.7))
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(.white.opacity(0.72))
+                .multilineTextAlignment(.center)
+            Button(action: retry) {
+                Label("Retry", systemImage: "arrow.clockwise")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 10)
+                    .background(Color.white, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(28)
+        .background(Color.black)
+    }
+
     @ViewBuilder
     private func appTabButton(_ tab: PlatformTab) -> some View {
         let button = Button {
@@ -158,7 +210,7 @@ struct ContentView: View {
                 .foregroundStyle(
                     appState.selectedTab == tab ? Color.white : Color.white.opacity(0.48)
                 )
-                .frame(width: 32, height: 34)
+                .frame(width: 36, height: 40)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -168,7 +220,9 @@ struct ContentView: View {
         if appState.selectedTab == tab && tab != .settings {
             button.contextMenu {
                 Button {
-                    actions(for: tab)?.copyCurrentLink()
+                    guard actions(for: tab)?.copyCurrentLink() == true else { return }
+                    copiedPlatform = tab
+                    copiedFeedbackID = UUID()
                 } label: {
                     Label("Copy Current Link", systemImage: "doc.on.doc")
                 }
@@ -246,7 +300,7 @@ struct ContentView: View {
             Image(systemName: systemImage)
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(enabled ? Color.white : Color.white.opacity(0.3))
-                .frame(width: 32, height: 34)
+                .frame(width: 36, height: 40)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

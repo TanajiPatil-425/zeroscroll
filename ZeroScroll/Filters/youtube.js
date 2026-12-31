@@ -21,7 +21,7 @@
         state = {
             observer: null,
             resizeObserver: null,
-            observedBars: new WeakSet(),
+            observedElements: new Set(),
             scheduleTimer: null,
             waitingForDocument: false,
             navigationHooksInstalled: false,
@@ -200,10 +200,17 @@
 
                 var navigationBars = document.querySelectorAll(navigationSelector);
                 if (state.resizeObserver) {
-                    navigationBars.forEach(function (navigation) {
-                        if (state.observedBars.has(navigation)) return;
-                        state.observedBars.add(navigation);
-                        state.resizeObserver.observe(navigation);
+                    var observedNow = new Set(navigationBars);
+                    state.observedElements.forEach(function (element) {
+                        if (!element.isConnected || !observedNow.has(element)) {
+                            state.resizeObserver.unobserve(element);
+                            state.observedElements.delete(element);
+                        }
+                    });
+                    observedNow.forEach(function (element) {
+                        if (state.observedElements.has(element)) return;
+                        state.observedElements.add(element);
+                        state.resizeObserver.observe(element);
                     });
                 }
 
@@ -263,11 +270,7 @@
                     state.resizeObserver = new ResizeObserver(function () {
                         state.schedule();
                     });
-                    document.querySelectorAll(navigationSelector).forEach(function (navigation) {
-                        if (state.observedBars.has(navigation)) return;
-                        state.observedBars.add(navigation);
-                        state.resizeObserver.observe(navigation);
-                    });
+                    state.apply();
                 }
                 if (!state.playListenerInstalled) {
                     document.addEventListener("play", function (event) {
