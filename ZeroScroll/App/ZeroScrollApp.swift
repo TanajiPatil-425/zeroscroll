@@ -20,6 +20,7 @@ struct ZeroScrollApp: App {
                         appState.configureAudioSession()
                         appState.startTracking()
                     case .background, .inactive:
+                        appState.configureAudioSession()
                         appState.stopTracking()
                     @unknown default:
                         appState.stopTracking()

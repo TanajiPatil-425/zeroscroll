@@ -88,6 +88,7 @@ struct CleanWebView: UIViewRepresentable {
         context.coordinator.startURL = configuredStartURL
         context.coordinator.reloadToken = reloadToken
         context.coordinator.observeNavigationState(of: webView)
+        context.coordinator.observeApplicationLifecycle()
 
         let initialNavigation = appState.incomingNavigation?.platform == platform
             ? appState.incomingNavigation
@@ -176,6 +177,7 @@ struct CleanWebView: UIViewRepresentable {
 
     static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
         coordinator.detachScrollViewDelegate(from: uiView.scrollView)
+        coordinator.stopObservingApplicationLifecycle()
     }
 
     private var configuredStartURL: URL {
@@ -231,7 +233,7 @@ struct CleanWebView: UIViewRepresentable {
         guard platform == .youtube, appState.backgroundAudioEnabled else { return nil }
         return """
         (function () {
-            var allowedHosts = ["m.youtube.com", "www.youtube.com", "music.youtube.com"];
+            var allowedHosts = ["youtube.com", "m.youtube.com", "www.youtube.com", "music.youtube.com"];
             if (allowedHosts.indexOf(window.location.hostname.toLowerCase()) === -1) return;
 
             var stateKey = "__ZEROSCROLL_BACKGROUND_AUDIO_VISIBILITY__";
@@ -444,6 +446,9 @@ struct CleanWebView: UIViewRepresentable {
         private var previousContentOffsetY: CGFloat?
         private var accumulatedDownwardScroll: CGFloat = 0
         private var accumulatedUpwardScroll: CGFloat = 0
+        private var willResignActiveObserver: NSObjectProtocol?
+        private var didEnterBackgroundObserver: NSObjectProtocol?
+        private var didBecomeActiveObserver: NSObjectProtocol?
 
         init(parent: CleanWebView) {
             self.parent = parent
@@ -453,6 +458,155 @@ struct CleanWebView: UIViewRepresentable {
         deinit {
             backObservation?.invalidate()
             forwardObservation?.invalidate()
+            if let willResignActiveObserver {
+                NotificationCenter.default.removeObserver(willResignActiveObserver)
+            }
+            if let didEnterBackgroundObserver {
+                NotificationCenter.default.removeObserver(didEnterBackgroundObserver)
+            }
+            if let didBecomeActiveObserver {
+                NotificationCenter.default.removeObserver(didBecomeActiveObserver)
+            }
+        }
+
+        func observeApplicationLifecycle() {
+            guard willResignActiveObserver == nil else { return }
+            let center = NotificationCenter.default
+            willResignActiveObserver = center.addObserver(
+                forName: UIApplication.willResignActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.prepareBackgroundPlayback()
+                }
+            }
+            didEnterBackgroundObserver = center.addObserver(
+                forName: UIApplication.didEnterBackgroundNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.resumeBackgroundPlayback()
+                }
+            }
+            didBecomeActiveObserver = center.addObserver(
+                forName: UIApplication.didBecomeActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.clearBackgroundPlaybackTracking()
+                }
+            }
+        }
+
+        func stopObservingApplicationLifecycle() {
+            let center = NotificationCenter.default
+            if let willResignActiveObserver {
+                center.removeObserver(willResignActiveObserver)
+                self.willResignActiveObserver = nil
+            }
+            if let didEnterBackgroundObserver {
+                center.removeObserver(didEnterBackgroundObserver)
+                self.didEnterBackgroundObserver = nil
+            }
+            if let didBecomeActiveObserver {
+                center.removeObserver(didBecomeActiveObserver)
+                self.didBecomeActiveObserver = nil
+            }
+            clearBackgroundPlaybackTracking()
+        }
+
+        private func prepareBackgroundPlayback() {
+            guard parent.platform == .youtube,
+                  parent.appState.backgroundAudioEnabled
+            else {
+                return
+            }
+            webView?.evaluateJavaScript(backgroundPlaybackPrepareScript)
+        }
+
+        private func resumeBackgroundPlayback() {
+            guard parent.platform == .youtube,
+                  parent.appState.backgroundAudioEnabled
+            else {
+                return
+            }
+            webView?.evaluateJavaScript(backgroundPlaybackResumeScript)
+        }
+
+        private func clearBackgroundPlaybackTracking() {
+            guard parent.platform == .youtube else { return }
+            webView?.evaluateJavaScript(backgroundPlaybackCleanupScript)
+        }
+
+        private var backgroundPlaybackPrepareScript: String {
+            """
+            (function () {
+                var allowedHosts = ["youtube.com", "m.youtube.com", "www.youtube.com", "music.youtube.com"];
+                if (allowedHosts.indexOf(window.location.hostname.toLowerCase()) === -1) return;
+
+                var video = Array.prototype.find.call(
+                    document.querySelectorAll("video"),
+                    function (item) { return !item.paused && !item.ended; }
+                );
+                if (!video) return;
+
+                var key = "__ZEROSCROLL_BACKGROUND_PLAYBACK__";
+                var previous = window[key];
+                if (previous && previous.video && previous.pauseHandler) {
+                    document.removeEventListener("pause", previous.pauseHandler, true);
+                }
+                var hiddenDescriptor = Object.getOwnPropertyDescriptor(Document.prototype, "hidden");
+                var isActuallyHidden = function () {
+                    return hiddenDescriptor && hiddenDescriptor.get
+                        ? hiddenDescriptor.get.call(document)
+                        : document.hidden;
+                };
+                var state = {
+                    video: video,
+                    wasPlaying: true,
+                    resumeDeadline: Date.now() + 3000,
+                    pauseHandler: null
+                };
+                state.pauseHandler = function (event) {
+                    if (!isActuallyHidden() || !state.wasPlaying ||
+                        Date.now() > state.resumeDeadline || video.ended) return;
+                    event.stopImmediatePropagation();
+                    if (video.paused) video.play().catch(function () {});
+                };
+                document.addEventListener("pause", state.pauseHandler, true);
+                window[key] = state;
+            })();
+            """
+        }
+
+        private var backgroundPlaybackResumeScript: String {
+            """
+            (function () {
+                var allowedHosts = ["m.youtube.com", "www.youtube.com", "music.youtube.com"];
+                if (allowedHosts.indexOf(window.location.hostname.toLowerCase()) === -1) return;
+                var state = window["__ZEROSCROLL_BACKGROUND_PLAYBACK__"];
+                if (state && state.wasPlaying && Date.now() <= state.resumeDeadline &&
+                    state.video && state.video.paused && !state.video.ended) {
+                    state.video.play().catch(function () {});
+                }
+            })();
+            """
+        }
+
+        private var backgroundPlaybackCleanupScript: String {
+            """
+            (function () {
+                var state = window["__ZEROSCROLL_BACKGROUND_PLAYBACK__"];
+                if (!state) return;
+                if (state.video && state.pauseHandler) {
+                    document.removeEventListener("pause", state.pauseHandler, true);
+                }
+                delete window["__ZEROSCROLL_BACKGROUND_PLAYBACK__"];
+            })();
+            """
         }
 
         func observeNavigationState(of webView: WKWebView) {

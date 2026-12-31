@@ -399,6 +399,13 @@ struct ContentView: View {
                 } label: {
                     Label("Reload Clean", systemImage: "arrow.clockwise")
                 }
+                if tab == .youtube {
+                    Button {
+                        appState.openYouTubeMusic()
+                    } label: {
+                        Label("Open YouTube Music", systemImage: "music.note")
+                    }
+                }
             }
         } else {
             button

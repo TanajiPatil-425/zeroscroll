@@ -436,6 +436,15 @@ final class AppState: ObservableObject {
             return
         }
 
+        routeToWebURL(destination, on: platform)
+    }
+
+    func openYouTubeMusic() {
+        guard let destination = URL(string: "https://music.youtube.com") else { return }
+        routeToWebURL(destination, on: .youtube)
+    }
+
+    private func routeToWebURL(_ destination: URL, on platform: PlatformTab) {
         selectedTab = platform
         isTopBarCollapsed = false
         incomingNavigation = IncomingWebNavigation(platform: platform, url: destination)
