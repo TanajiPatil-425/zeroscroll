@@ -25,6 +25,12 @@ enum PlatformTab: String, CaseIterable, Identifiable {
     }
 }
 
+enum UsageGuardrailLevel {
+    case normal
+    case amber
+    case red
+}
+
 enum YouTubeStartPage: String, CaseIterable, Identifiable {
     case subscriptions = "https://m.youtube.com/feed/subscriptions"
     case search = "https://m.youtube.com/results"
@@ -94,8 +100,13 @@ final class AppState: ObservableObject {
     @Published var ytGrayscale = false {
         didSet { defaults.set(ytGrayscale, forKey: Keys.ytGrayscale) }
     }
-    @Published var ytStartPage: YouTubeStartPage = .subscriptions {
-        didSet { defaults.set(ytStartPage.rawValue, forKey: Keys.ytStartPage) }
+
+    @Published var ytStartPage: YouTubeStartPage = .subscriptions
+    @Published var preferredYTStartPage: YouTubeStartPage = .subscriptions {
+        didSet {
+            defaults.set(preferredYTStartPage.rawValue, forKey: Keys.ytStartPage)
+            ytStartPage = preferredYTStartPage
+        }
     }
 
     @Published private(set) var hideReels = true
@@ -120,10 +131,22 @@ final class AppState: ObservableObject {
     @Published var hideIGSuggested = true {
         didSet { defaults.set(hideIGSuggested, forKey: Keys.hideIGSuggested) }
     }
-    @Published var igStartPage: InstagramStartPage = .dms {
-        didSet { defaults.set(igStartPage.rawValue, forKey: Keys.igStartPage) }
+    @Published var igStartPage: InstagramStartPage = .dms
+    @Published var preferredIGStartPage: InstagramStartPage = .dms {
+        didSet {
+            defaults.set(preferredIGStartPage.rawValue, forKey: Keys.igStartPage)
+            igStartPage = preferredIGStartPage
+        }
     }
 
+    @Published var intentionalEntryGateEnabled = false {
+        didSet {
+            defaults.set(intentionalEntryGateEnabled, forKey: Keys.intentionalEntryGateEnabled)
+            if !intentionalEntryGateEnabled {
+                isIntentionalEntryGatePresented = false
+            }
+        }
+    }
     @Published var sessionCapMinutes = 20 {
         didSet { defaults.set(sessionCapMinutes, forKey: Keys.sessionCapMinutes) }
     }
@@ -152,7 +175,14 @@ final class AppState: ObservableObject {
 
     private let defaults: UserDefaults
     private var usageTimer: Timer?
+    private var hasActivated = false
+    private var inactiveSince: Date?
+    @Published private var dismissedGuardrailPlatforms = Set<PlatformTab>()
+    @Published private var guardrailSnoozedUntil: [PlatformTab: Date] = [:]
     @Published private(set) var isSessionActive = false
+    @Published private(set) var isIntentionalEntryGatePresented = false
+    @Published private(set) var intentionalEntryGateCountdown = 3
+    @Published private(set) var intentionalEntryGateGeneration = 0
 
     var isSleepModeActive: Bool {
         guard sleepModeEnabled else { return false }
@@ -166,6 +196,43 @@ final class AppState: ObservableObject {
 
     var hardModeLocksActive: Bool {
         hardModeEnabled && isSessionActive
+    }
+
+    var activeUsageGuardrailLevel: UsageGuardrailLevel {
+        guard let seconds = activePlatformUsageSeconds else { return .normal }
+        if seconds >= 15 * 60 { return .red }
+        if seconds >= 10 * 60 { return .amber }
+        return .normal
+    }
+
+    var guardrailPromptPlatform: PlatformTab? {
+        guard let platform = activeWebPlatform,
+              (activePlatformUsageSeconds ?? 0) >= 15 * 60,
+              !dismissedGuardrailPlatforms.contains(platform),
+              (guardrailSnoozedUntil[platform] ?? .distantPast) <= Date()
+        else {
+            return nil
+        }
+        return platform
+    }
+
+    var activeWebPlatform: PlatformTab? {
+        switch selectedTab {
+        case .youtube, .instagram: selectedTab
+        case .settings: nil
+        }
+    }
+
+    private var activePlatformUsageSeconds: Int? {
+        switch selectedTab {
+        case .youtube: ytSecondsToday
+        case .instagram: igSecondsToday
+        case .settings: nil
+        }
+    }
+
+    var isIntentionalEntryGateReady: Bool {
+        intentionalEntryGateCountdown == 0
     }
 
     var daysSinceSideloadRefresh: Int {
@@ -196,8 +263,10 @@ final class AppState: ObservableObject {
         blockEndScreens = defaults.object(forKey: Keys.blockEndScreens) as? Bool ?? true
         stopAutoplay = defaults.object(forKey: Keys.stopAutoplay) as? Bool ?? true
         ytGrayscale = defaults.object(forKey: Keys.ytGrayscale) as? Bool ?? false
-        ytStartPage = defaults.string(forKey: Keys.ytStartPage)
+        let savedYTStartPage = defaults.string(forKey: Keys.ytStartPage)
             .flatMap(YouTubeStartPage.init(rawValue:)) ?? .subscriptions
+        ytStartPage = savedYTStartPage
+        preferredYTStartPage = savedYTStartPage
 
         blockIGAds = defaults.object(forKey: Keys.blockIGAds) as? Bool ?? true
         hideIGStories = defaults.object(forKey: Keys.hideIGStories) as? Bool ?? false
@@ -206,9 +275,13 @@ final class AppState: ObservableObject {
         hideIGReposts = defaults.object(forKey: Keys.hideIGReposts) as? Bool ?? false
         hideIGExplore = defaults.object(forKey: Keys.hideIGExplore) as? Bool ?? true
         hideIGSuggested = defaults.object(forKey: Keys.hideIGSuggested) as? Bool ?? true
-        igStartPage = defaults.string(forKey: Keys.igStartPage)
+        let savedIGStartPage = defaults.string(forKey: Keys.igStartPage)
             .flatMap(InstagramStartPage.init(rawValue:)) ?? .dms
+        igStartPage = savedIGStartPage
+        preferredIGStartPage = savedIGStartPage
 
+        intentionalEntryGateEnabled =
+            defaults.object(forKey: Keys.intentionalEntryGateEnabled) as? Bool ?? false
         sessionCapMinutes = defaults.object(forKey: Keys.sessionCapMinutes) as? Int ?? 20
         sleepModeEnabled = defaults.object(forKey: Keys.sleepModeEnabled) as? Bool ?? false
         sleepStartHour = defaults.object(forKey: Keys.sleepStartHour) as? Int ?? 22
@@ -258,6 +331,14 @@ final class AppState: ObservableObject {
 
     func startTracking() {
         guard usageTimer == nil else { return }
+        let now = Date()
+        let shouldPresentEntryGate = intentionalEntryGateEnabled &&
+            (!hasActivated || inactiveSince.map { now.timeIntervalSince($0) >= 15 * 60 } == true)
+        hasActivated = true
+        inactiveSince = nil
+        if shouldPresentEntryGate {
+            presentIntentionalEntryGate()
+        }
         isSessionActive = true
         usageTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
@@ -267,9 +348,36 @@ final class AppState: ObservableObject {
     }
 
     func stopTracking() {
+        if usageTimer != nil {
+            inactiveSince = Date()
+            dismissedGuardrailPlatforms.removeAll()
+        }
         usageTimer?.invalidate()
         usageTimer = nil
         isSessionActive = false
+    }
+
+    func dismissGuardrail(for platform: PlatformTab) {
+        dismissedGuardrailPlatforms.insert(platform)
+    }
+
+    func snoozeGuardrail(for platform: PlatformTab) {
+        guardrailSnoozedUntil[platform] = Date().addingTimeInterval(60 * 60)
+    }
+
+    func presentIntentionalEntryGate() {
+        guard intentionalEntryGateEnabled else { return }
+        isIntentionalEntryGatePresented = true
+        intentionalEntryGateCountdown = 3
+        intentionalEntryGateGeneration += 1
+    }
+
+    func updateIntentionalEntryGateCountdown(_ seconds: Int) {
+        intentionalEntryGateCountdown = max(0, seconds)
+    }
+
+    func dismissIntentionalEntryGate() {
+        isIntentionalEntryGatePresented = false
     }
 
     func resetTodayUsage() {
@@ -335,5 +443,6 @@ final class AppState: ObservableObject {
         static let usageDate = "usageDate"
         static let sideloadBuildVersion = "sideloadBuildVersion"
         static let sideloadRefreshDate = "sideloadRefreshDate"
+        static let intentionalEntryGateEnabled = "intentionalEntryGateEnabled"
     }
 }

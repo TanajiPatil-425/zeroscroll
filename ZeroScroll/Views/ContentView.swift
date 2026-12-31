@@ -30,6 +30,9 @@ struct ContentView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .task(id: appState.intentionalEntryGateGeneration) {
+            await runIntentionalEntryGateCountdown()
+        }
     }
 
     private var topBar: some View {
@@ -64,10 +67,10 @@ struct ContentView: View {
                          ? "Copied"
                          : "\(platform == .youtube ? "YT" : "IG") • \(appState.formattedMinutes(for: platform))")
                         .font(.system(size: 11, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.82))
+                        .foregroundStyle(usagePillForeground)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 7)
-                        .background(Color.white.opacity(0.08), in: Capsule())
+                        .background(usagePillBackground, in: Capsule())
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                         .accessibilityLabel(
@@ -138,9 +141,134 @@ struct ContentView: View {
                     reloadClean(.instagram)
                 }
             }
+
+            if appState.isIntentionalEntryGatePresented {
+                intentionalEntryGate
+                    .transition(.opacity)
+                    .zIndex(2)
+            } else if let platform = appState.guardrailPromptPlatform {
+                VStack {
+                    guardrailBanner(for: platform)
+                    Spacer(minLength: 0)
+                }
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .zIndex(1)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black)
+    }
+
+    private var intentionalEntryGate: some View {
+        VStack(spacing: 18) {
+            Image(systemName: "pause.circle")
+                .font(.system(size: 36, weight: .light))
+                .foregroundStyle(.white.opacity(0.8))
+
+            Text("What are you here for?")
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(.white)
+
+            VStack(spacing: 7) {
+                Text(appState.isIntentionalEntryGateReady
+                     ? "A moment to choose intentionally."
+                     : "Brief pause • \(appState.intentionalEntryGateCountdown)")
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.6))
+                ProgressView(
+                    value: Double(3 - appState.intentionalEntryGateCountdown),
+                    total: 3
+                )
+                .tint(.white.opacity(0.65))
+                .frame(maxWidth: 140)
+            }
+
+            if appState.activeWebPlatform == .youtube {
+                entryGateButton("Subscriptions", systemImage: "play.rectangle") {
+                    launchYouTubeEntry(.subscriptions)
+                }
+                entryGateButton("Search", systemImage: "magnifyingglass") {
+                    launchYouTubeEntry(.search)
+                }
+                entryGateButton("Continue", systemImage: "arrow.right") {
+                    appState.dismissIntentionalEntryGate()
+                }
+            } else if appState.activeWebPlatform == .instagram {
+                entryGateButton("Messages", systemImage: "paperplane") {
+                    launchInstagramEntry(.dms)
+                }
+                entryGateButton("Continue", systemImage: "arrow.right") {
+                    appState.dismissIntentionalEntryGate()
+                }
+            } else {
+                entryGateButton("Continue", systemImage: "arrow.right") {
+                    appState.dismissIntentionalEntryGate()
+                }
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.black.opacity(0.96).ignoresSafeArea())
+        .accessibilityElement(children: .contain)
+    }
+
+    private func entryGateButton(
+        _ title: String,
+        systemImage: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(maxWidth: 280, minHeight: 44)
+                .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+        .disabled(!appState.isIntentionalEntryGateReady)
+        .opacity(appState.isIntentionalEntryGateReady ? 1 : 0.45)
+    }
+
+    private func guardrailBanner(for platform: PlatformTab) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("15m reached — still intentional?")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+
+            HStack(spacing: 8) {
+                guardrailButton("Dismiss") {
+                    appState.dismissGuardrail(for: platform)
+                }
+                guardrailButton("Snooze 1h") {
+                    appState.snoozeGuardrail(for: platform)
+                }
+                guardrailButton("Switch App") {
+                    appState.dismissGuardrail(for: platform)
+                    selectTab(platform == .youtube ? .instagram : .youtube)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.black.opacity(0.9))
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(Color.white.opacity(0.12))
+                .frame(height: 0.5)
+        }
+    }
+
+    private func guardrailButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.white.opacity(0.82))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(Color.white.opacity(0.08), in: Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     private var lockOverlay: some View {
@@ -244,11 +372,22 @@ struct ContentView: View {
     }
 
     private var activePlatform: PlatformTab? {
-        switch appState.selectedTab {
-        case .youtube, .instagram:
-            appState.selectedTab
-        case .settings:
-            nil
+        appState.activeWebPlatform
+    }
+
+    private var usagePillForeground: Color {
+        switch appState.activeUsageGuardrailLevel {
+        case .normal: .white.opacity(0.82)
+        case .amber: Color.orange
+        case .red: Color.red
+        }
+    }
+
+    private var usagePillBackground: Color {
+        switch appState.activeUsageGuardrailLevel {
+        case .normal: .white.opacity(0.08)
+        case .amber: Color.orange.opacity(0.16)
+        case .red: Color.red.opacity(0.16)
         }
     }
 
@@ -315,6 +454,37 @@ struct ContentView: View {
         }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         appState.selectedTab = tab
+    }
+
+    private func launchYouTubeEntry(_ page: YouTubeStartPage) {
+        selectTab(.youtube)
+        appState.ytStartPage = page
+        youtubeActions?.goHome()
+        appState.dismissIntentionalEntryGate()
+    }
+
+    private func launchInstagramEntry(_ page: InstagramStartPage) {
+        selectTab(.instagram)
+        appState.igStartPage = page
+        instagramActions?.goHome()
+        appState.dismissIntentionalEntryGate()
+    }
+
+    private func runIntentionalEntryGateCountdown() async {
+        guard appState.isIntentionalEntryGatePresented else { return }
+        for seconds in stride(from: 2, through: 0, by: -1) {
+            do {
+                try await Task.sleep(nanoseconds: 1_000_000_000)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled,
+                  appState.isIntentionalEntryGatePresented
+            else {
+                return
+            }
+            appState.updateIntentionalEntryGateCountdown(seconds)
+        }
     }
 
     private func actions(for platform: PlatformTab) -> CleanWebViewActions? {

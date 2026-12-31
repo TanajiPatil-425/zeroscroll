@@ -34,7 +34,7 @@ struct SettingsView: View {
                 }
 
                 Section("YouTube") {
-                    Picker("Start page", selection: $appState.ytStartPage) {
+                    Picker("Start page", selection: $appState.preferredYTStartPage) {
                         ForEach(YouTubeStartPage.allCases) { page in
                             Text(page.label).tag(page)
                         }
@@ -49,7 +49,7 @@ struct SettingsView: View {
                 }
 
                 Section("Instagram") {
-                    Picker("Start page", selection: $appState.igStartPage) {
+                    Picker("Start page", selection: $appState.preferredIGStartPage) {
                         ForEach(InstagramStartPage.allCases) { page in
                             Text(page.label).tag(page)
                         }
@@ -65,6 +65,14 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Toggle(
+                        "Intentional Entry Gate",
+                        isOn: $appState.intentionalEntryGateEnabled
+                    )
+                    Text("Brief pause before opening feeds, on launch or after 15 minutes away.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+
                     Toggle("Hard Mode", isOn: $appState.hardModeEnabled)
                     Text("Enabled filters stay locked during an active app session.")
                         .font(.footnote)
