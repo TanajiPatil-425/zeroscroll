@@ -19,55 +19,60 @@ struct ContentView: View {
             Color.black.ignoresSafeArea()
 
             VStack(spacing: 0) {
-                if appState.selectedTab != .settings {
-                    topBar
-                    divider
-                }
-
-                platformContent
-
+                topBar
                 divider
-                tabBar
+                platformContent
             }
         }
         .preferredColorScheme(.dark)
     }
 
     private var topBar: some View {
-        HStack(spacing: 8) {
-            navigationButton("Back", systemImage: "chevron.backward", enabled: currentCanGoBack) {
-                currentActions?.goBack()
-            }
-            navigationButton("Forward", systemImage: "chevron.forward", enabled: currentCanGoForward) {
-                currentActions?.goForward()
-            }
-            navigationButton("Home", systemImage: "house", enabled: true) {
-                currentActions?.goHome()
-            }
-            navigationButton("Reload", systemImage: "arrow.clockwise", enabled: true) {
-                if appState.selectedTab == .youtube {
-                    youtubeReloadToken += 1
-                } else {
-                    instagramReloadToken += 1
+        HStack(spacing: 6) {
+            HStack(spacing: 2) {
+                navigationButton("Back", systemImage: "chevron.backward", enabled: currentCanGoBack) {
+                    currentActions?.goBack()
+                }
+                navigationButton("Forward", systemImage: "chevron.forward", enabled: currentCanGoForward) {
+                    currentActions?.goForward()
+                }
+                navigationButton("Home", systemImage: "house", enabled: activePlatform != nil) {
+                    currentActions?.goHome()
+                }
+                navigationButton("Reload", systemImage: "arrow.clockwise", enabled: activePlatform != nil) {
+                    if appState.selectedTab == .youtube {
+                        youtubeReloadToken += 1
+                    } else if appState.selectedTab == .instagram {
+                        instagramReloadToken += 1
+                    }
                 }
             }
 
-            Spacer(minLength: 4)
+            Rectangle()
+                .fill(Color.white.opacity(0.2))
+                .frame(width: 0.5, height: 22)
+                .accessibilityHidden(true)
 
-            if let platform = activePlatform {
-                Text("\(platform == .youtube ? "YT" : "IG") • \(appState.formattedMinutes(for: platform))")
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.82))
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 8)
-                    .background(Color.white.opacity(0.08), in: Capsule())
-                    .accessibilityLabel(
-                        "\(platform.title), \(appState.formattedMinutes(for: platform)) used today"
-                    )
+            HStack(spacing: 2) {
+                ForEach([PlatformTab.youtube, .instagram, .settings]) { tab in
+                    appTabButton(tab)
+                }
+
+                if let platform = activePlatform {
+                    Text("\(platform == .youtube ? "YT" : "IG") • \(appState.formattedMinutes(for: platform))")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.82))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 7)
+                        .background(Color.white.opacity(0.08), in: Capsule())
+                        .accessibilityLabel(
+                            "\(platform.title), \(appState.formattedMinutes(for: platform)) used today"
+                        )
+                }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
         .background(Color.black)
     }
 
@@ -144,31 +149,21 @@ struct ContentView: View {
         .accessibilityElement(children: .contain)
     }
 
-    private var tabBar: some View {
-        HStack(spacing: 0) {
-            ForEach(PlatformTab.allCases) { tab in
-                Button {
-                    selectTab(tab)
-                } label: {
-                    VStack(spacing: 5) {
-                        Image(systemName: tab.systemImage)
-                            .font(.system(size: 19, weight: .medium))
-                        Text(tab.title)
-                            .font(.system(size: 10, weight: .medium))
-                    }
-                    .foregroundStyle(
-                        appState.selectedTab == tab ? Color.white : Color.white.opacity(0.48)
-                    )
-                    .frame(maxWidth: .infinity)
-                    .contentShape(Rectangle())
-                    .padding(.vertical, 9)
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(appState.selectedTab == tab ? .isSelected : [])
-            }
+    private func appTabButton(_ tab: PlatformTab) -> some View {
+        Button {
+            selectTab(tab)
+        } label: {
+            Image(systemName: tab.systemImage)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(
+                    appState.selectedTab == tab ? Color.white : Color.white.opacity(0.48)
+                )
+                .frame(width: 32, height: 34)
+                .contentShape(Rectangle())
         }
-        .padding(.horizontal, 12)
-        .background(Color.black)
+        .buttonStyle(.plain)
+        .accessibilityLabel(tab.title)
+        .accessibilityAddTraits(appState.selectedTab == tab ? .isSelected : [])
     }
 
     private var divider: some View {
@@ -195,11 +190,19 @@ struct ContentView: View {
     }
 
     private var currentCanGoBack: Bool {
-        appState.selectedTab == .youtube ? youtubeCanGoBack : instagramCanGoBack
+        switch appState.selectedTab {
+        case .youtube: youtubeCanGoBack
+        case .instagram: instagramCanGoBack
+        case .settings: false
+        }
     }
 
     private var currentCanGoForward: Bool {
-        appState.selectedTab == .youtube ? youtubeCanGoForward : instagramCanGoForward
+        switch appState.selectedTab {
+        case .youtube: youtubeCanGoForward
+        case .instagram: instagramCanGoForward
+        case .settings: false
+        }
     }
 
     private var isLocked: Bool {
@@ -226,7 +229,7 @@ struct ContentView: View {
             Image(systemName: systemImage)
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(enabled ? Color.white : Color.white.opacity(0.3))
-                .frame(width: 34, height: 36)
+                .frame(width: 32, height: 34)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

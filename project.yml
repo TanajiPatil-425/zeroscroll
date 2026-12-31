@@ -14,9 +14,11 @@ targets:
           - "**/*.md"
     resources:
       - path: ZeroScroll/Filters
+      - path: ZeroScroll/Assets.xcassets
     settings:
       base:
         SWIFT_VERSION: "5.9"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: ZeroScroll

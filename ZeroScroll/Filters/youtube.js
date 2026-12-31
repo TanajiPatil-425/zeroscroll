@@ -35,6 +35,10 @@
                 }
 
                 var css = "[" + marker + '="true"]{display:none!important;}';
+                css += "ytm-pivot-bar-renderer{" +
+                    "display:flex!important;" +
+                    "justify-content:space-around!important;" +
+                    "align-items:center!important;}";
                 if (state.settings.hideShorts) {
                     css += [
                         "ytm-reel-shelf-renderer",

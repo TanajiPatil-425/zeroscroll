@@ -35,6 +35,14 @@
                 }
 
                 var css = "[" + marker + '="true"]{display:none!important;}';
+                css += [
+                    'nav:has(a[href^="/direct/inbox"])',
+                    '[role="navigation"]:has(a[href^="/direct/inbox"])'
+                ].join(",") + "{" +
+                    "display:flex!important;" +
+                    "justify-content:space-around!important;" +
+                    "align-items:center!important;" +
+                    "gap:0!important;}";
                 if (state.settings.hideReels) {
                     css += 'a[href^="/reels"],a[href^="/reel/"]{display:none!important;}';
                 }

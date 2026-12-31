@@ -38,7 +38,6 @@ struct SettingsView: View {
                         }
                     }
 
-                    alwaysOnToggle("Hide Shorts", isOn: $appState.hideShorts)
                     filterToggle("Hide recommendations", isOn: $appState.hideYTRecommendations)
                     filterToggle("Hide comments", isOn: $appState.hideYTComments)
                     filterToggle("Block ads", isOn: $appState.blockYTAds)
@@ -54,7 +53,6 @@ struct SettingsView: View {
                         }
                     }
 
-                    alwaysOnToggle("Hide Reels", isOn: $appState.hideReels)
                     filterToggle("Hide Explore", isOn: $appState.hideIGExplore)
                     filterToggle("Hide suggested posts", isOn: $appState.hideIGSuggested)
                     filterToggle("Block ads", isOn: $appState.blockIGAds)
@@ -165,27 +163,6 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-    }
-
-    private func alwaysOnToggle(_ title: String, isOn: Binding<Bool>) -> some View {
-        let isLocked = appState.hardModeLocksActive && isOn.wrappedValue
-        let badgeTitle = isLocked ? "Always On" : "Core filter"
-        let badgeIcon = isLocked ? "lock.fill" : "lock"
-
-        return Toggle(isOn: isOn) {
-            HStack(spacing: 6) {
-                Text(title)
-                Spacer(minLength: 3)
-                Label(badgeTitle, systemImage: badgeIcon)
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.white.opacity(isLocked ? 0.9 : 0.58))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 4)
-                    .background(Color.white.opacity(0.08), in: Capsule())
-                    .fixedSize()
-            }
-        }
-        .disabled(isLocked)
     }
 
     private func filterToggle(_ title: String, isOn: Binding<Bool>) -> some View {

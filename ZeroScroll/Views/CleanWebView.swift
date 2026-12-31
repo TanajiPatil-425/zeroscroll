@@ -137,7 +137,7 @@ struct CleanWebView: UIViewRepresentable {
         case .youtube:
             return """
             window.__ZEROSCROLL_CONFIG__ = {
-                hideShorts: \(appState.hideShorts),
+                hideShorts: true,
                 hideRecommendations: \(appState.hideYTRecommendations),
                 hideComments: \(appState.hideYTComments),
                 blockAds: \(appState.blockYTAds),
@@ -149,7 +149,7 @@ struct CleanWebView: UIViewRepresentable {
         case .instagram:
             return """
             window.__ZEROSCROLL_CONFIG__ = {
-                hideReels: \(appState.hideReels),
+                hideReels: true,
                 hideExplore: \(appState.hideIGExplore),
                 hideSuggested: \(appState.hideIGSuggested),
                 blockAds: \(appState.blockIGAds),

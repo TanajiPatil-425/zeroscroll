@@ -61,9 +61,7 @@ enum InstagramStartPage: String, CaseIterable, Identifiable {
 final class AppState: ObservableObject {
     @Published var selectedTab: PlatformTab = .youtube
 
-    @Published var hideShorts = true {
-        didSet { defaults.set(hideShorts, forKey: Keys.hideShorts) }
-    }
+    @Published private(set) var hideShorts = true
     @Published var hideYTRecommendations = true {
         didSet { defaults.set(hideYTRecommendations, forKey: Keys.hideYTRecommendations) }
     }
@@ -86,9 +84,7 @@ final class AppState: ObservableObject {
         didSet { defaults.set(ytStartPage.rawValue, forKey: Keys.ytStartPage) }
     }
 
-    @Published var hideReels = true {
-        didSet { defaults.set(hideReels, forKey: Keys.hideReels) }
-    }
+    @Published private(set) var hideReels = true
     @Published var blockIGAds = true {
         didSet { defaults.set(blockIGAds, forKey: Keys.blockIGAds) }
     }
@@ -158,7 +154,6 @@ final class AppState: ObservableObject {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
 
-        hideShorts = defaults.object(forKey: Keys.hideShorts) as? Bool ?? true
         hideYTRecommendations = defaults.object(forKey: Keys.hideYTRecommendations) as? Bool ?? true
         hideYTComments = defaults.object(forKey: Keys.hideYTComments) as? Bool ?? false
         blockYTAds = defaults.object(forKey: Keys.blockYTAds) as? Bool ?? true
@@ -168,7 +163,6 @@ final class AppState: ObservableObject {
         ytStartPage = defaults.string(forKey: Keys.ytStartPage)
             .flatMap(YouTubeStartPage.init(rawValue:)) ?? .subscriptions
 
-        hideReels = defaults.object(forKey: Keys.hideReels) as? Bool ?? true
         blockIGAds = defaults.object(forKey: Keys.blockIGAds) as? Bool ?? true
         hideIGStories = defaults.object(forKey: Keys.hideIGStories) as? Bool ?? false
         hideIGComments = defaults.object(forKey: Keys.hideIGComments) as? Bool ?? false
@@ -252,7 +246,6 @@ final class AppState: ObservableObject {
     }
 
     private enum Keys {
-        static let hideShorts = "hideShorts"
         static let hideYTRecommendations = "hideYTRecommendations"
         static let hideYTComments = "hideYTComments"
         static let blockYTAds = "blockYTAds"
@@ -260,7 +253,6 @@ final class AppState: ObservableObject {
         static let stopAutoplay = "stopAutoplay"
         static let ytGrayscale = "ytGrayscale"
         static let ytStartPage = "ytStartPage"
-        static let hideReels = "hideReels"
         static let blockIGAds = "blockIGAds"
         static let hideIGStories = "hideIGStories"
         static let hideIGComments = "hideIGComments"
