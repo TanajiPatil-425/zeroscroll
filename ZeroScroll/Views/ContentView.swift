@@ -11,6 +11,7 @@ struct ContentView: View {
     @State private var instagramCanGoForward = false
     @State private var youtubeReloadToken = 0
     @State private var instagramReloadToken = 0
+    @State private var lastActivePlatform: PlatformTab = .youtube
     @State private var youtubeActions: CleanWebViewActions?
     @State private var instagramActions: CleanWebViewActions?
 
@@ -28,8 +29,8 @@ struct ContentView: View {
     }
 
     private var topBar: some View {
-        HStack(spacing: 6) {
-            HStack(spacing: 2) {
+        HStack(spacing: 4) {
+            HStack(spacing: 1) {
                 navigationButton("Back", systemImage: "chevron.backward", enabled: currentCanGoBack) {
                     currentActions?.goBack()
                 }
@@ -40,11 +41,7 @@ struct ContentView: View {
                     currentActions?.goHome()
                 }
                 navigationButton("Reload", systemImage: "arrow.clockwise", enabled: activePlatform != nil) {
-                    if appState.selectedTab == .youtube {
-                        youtubeReloadToken += 1
-                    } else if appState.selectedTab == .instagram {
-                        instagramReloadToken += 1
-                    }
+                    if let activePlatform { reloadClean(activePlatform) }
                 }
             }
 
@@ -53,7 +50,7 @@ struct ContentView: View {
                 .frame(width: 0.5, height: 22)
                 .accessibilityHidden(true)
 
-            HStack(spacing: 2) {
+            HStack(spacing: 1) {
                 ForEach([PlatformTab.youtube, .instagram, .settings]) { tab in
                     appTabButton(tab)
                 }
@@ -62,7 +59,7 @@ struct ContentView: View {
                     Text("\(platform == .youtube ? "YT" : "IG") • \(appState.formattedMinutes(for: platform))")
                         .font(.system(size: 11, weight: .semibold, design: .rounded))
                         .foregroundStyle(.white.opacity(0.82))
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, 6)
                         .padding(.vertical, 7)
                         .background(Color.white.opacity(0.08), in: Capsule())
                         .accessibilityLabel(
@@ -71,7 +68,7 @@ struct ContentView: View {
                 }
             }
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 6)
         .padding(.vertical, 6)
         .background(Color.black)
     }
@@ -107,7 +104,9 @@ struct ContentView: View {
             .accessibilityHidden(appState.selectedTab != .instagram)
 
             if appState.selectedTab == .settings {
-                SettingsView()
+                SettingsView(onReloadClean: {
+                    reloadClean(lastActivePlatform)
+                })
             } else if isLocked {
                 lockOverlay
             }
@@ -149,8 +148,9 @@ struct ContentView: View {
         .accessibilityElement(children: .contain)
     }
 
+    @ViewBuilder
     private func appTabButton(_ tab: PlatformTab) -> some View {
-        Button {
+        let button = Button {
             selectTab(tab)
         } label: {
             Image(systemName: tab.systemImage)
@@ -164,6 +164,23 @@ struct ContentView: View {
         .buttonStyle(.plain)
         .accessibilityLabel(tab.title)
         .accessibilityAddTraits(appState.selectedTab == tab ? .isSelected : [])
+
+        if appState.selectedTab == tab && tab != .settings {
+            button.contextMenu {
+                Button {
+                    actions(for: tab)?.copyCurrentLink()
+                } label: {
+                    Label("Copy Current Link", systemImage: "doc.on.doc")
+                }
+                Button {
+                    reloadClean(tab)
+                } label: {
+                    Label("Reload Clean", systemImage: "arrow.clockwise")
+                }
+            }
+        } else {
+            button
+        }
     }
 
     private var divider: some View {
@@ -239,7 +256,29 @@ struct ContentView: View {
 
     private func selectTab(_ tab: PlatformTab) {
         guard appState.selectedTab != tab else { return }
+        if tab == .youtube || tab == .instagram {
+            lastActivePlatform = tab
+        }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         appState.selectedTab = tab
+    }
+
+    private func actions(for platform: PlatformTab) -> CleanWebViewActions? {
+        switch platform {
+        case .youtube: youtubeActions
+        case .instagram: instagramActions
+        case .settings: nil
+        }
+    }
+
+    private func reloadClean(_ platform: PlatformTab) {
+        switch platform {
+        case .youtube:
+            youtubeReloadToken += 1
+        case .instagram:
+            instagramReloadToken += 1
+        case .settings:
+            reloadClean(lastActivePlatform)
+        }
     }
 }

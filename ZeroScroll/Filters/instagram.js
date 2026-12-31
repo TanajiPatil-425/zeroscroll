@@ -3,7 +3,7 @@
 
     var config = window.__ZEROSCROLL_CONFIG__ || {};
     var settings = {
-        hideReels: typeof config.hideReels === "boolean" ? config.hideReels : true,
+        hideReels: true,
         hideExplore: typeof config.hideExplore === "boolean" ? config.hideExplore : true,
         hideSuggested: typeof config.hideSuggested === "boolean" ? config.hideSuggested : true,
         blockAds: typeof config.blockAds === "boolean" ? config.blockAds : true,
@@ -15,13 +15,24 @@
     var marker = "data-zeroscroll-instagram-hidden";
     var styleId = "zeroscroll-instagram-filter-style";
     var homeFeedAttribute = "data-zeroscroll-instagram-hide-home-feed";
+    var navigationSelector = [
+        'nav[role="navigation"]',
+        '[role="navigation"]:has(a[href^="/direct/inbox"])',
+        "footer nav",
+        'footer [role="navigation"]',
+        'nav:has(a[href^="/direct/inbox"])',
+        '[role="navigation"]:has(a[href^="/direct/inbox"])'
+    ].join(",");
     var state = window.__ZEROSCROLL_INSTAGRAM_FILTER__;
 
     if (!state) {
         state = {
             observer: null,
-            scheduled: false,
+            resizeObserver: null,
+            observedBars: new WeakSet(),
+            scheduleTimer: null,
             waitingForDocument: false,
+            navigationHooksInstalled: false,
             settings: settings,
             apply: function () {
                 var root = document.documentElement;
@@ -35,14 +46,24 @@
                 }
 
                 var css = "[" + marker + '="true"]{display:none!important;}';
-                css += [
-                    'nav:has(a[href^="/direct/inbox"])',
-                    '[role="navigation"]:has(a[href^="/direct/inbox"])'
-                ].join(",") + "{" +
-                    "display:flex!important;" +
-                    "justify-content:space-around!important;" +
+                css += navigationSelector + "{" +
+                    "display:grid!important;" +
+                    "grid-auto-flow:column!important;" +
+                    "grid-auto-columns:minmax(0,1fr)!important;" +
                     "align-items:center!important;" +
-                    "gap:0!important;}";
+                    "justify-items:center!important;" +
+                    "width:100%!important;}";
+                css += ':is(' + navigationSelector + ') > :is(div,a,button,li):not([' +
+                    marker + '="true"])' + "{" +
+                    "width:100%!important;" +
+                    "min-width:0!important;" +
+                    "flex:none!important;" +
+                    "margin:0!important;}";
+                css += ':is(' + navigationSelector + ') a[href^="/create"],' +
+                    ':is(' + navigationSelector + ') a[href^="/create/"],' +
+                    ':is(' + navigationSelector + ') button[aria-label*="create" i],' +
+                    ':is(' + navigationSelector + ') button[aria-label*="add" i]' +
+                    "{display:none!important;}";
                 if (state.settings.hideReels) {
                     css += 'a[href^="/reels"],a[href^="/reel/"]{display:none!important;}';
                 }
@@ -87,6 +108,20 @@
                     return element.closest(
                         "li, [role=\"tab\"], [role=\"menuitem\"], [role=\"link\"]"
                     ) || element;
+                }
+
+                function visibleNavigationSlots(navigation) {
+                    var slots = new Set();
+                    navigation.querySelectorAll("a, button, [role=\"tab\"], [role=\"link\"]")
+                        .forEach(function (item) {
+                            var slot = itemFor(item);
+                            if (
+                                slot.getAttribute(marker) === "true" ||
+                                window.getComputedStyle(slot).display === "none"
+                            ) return;
+                            slots.add(slot);
+                        });
+                    return slots.size;
                 }
 
                 function labelOf(element) {
@@ -137,6 +172,20 @@
                     });
                     markHeadingContainers(/^reels?$/i);
                 }
+
+                document.querySelectorAll(navigationSelector).forEach(function (navigation) {
+                    navigation.querySelectorAll("a, button, [role=\"tab\"], [role=\"menuitem\"]")
+                        .forEach(function (item) {
+                            var label = labelOf(item);
+                            var href = item.getAttribute("href") || "";
+                            if (
+                                /^\/create(?:\/|$)/i.test(href) ||
+                                /\b(?:create|add(?: post)?|new post)\b/i.test(label)
+                            ) {
+                                mark(itemFor(item));
+                            }
+                        });
+                });
 
                 if (state.settings.hideExplore) {
                     document.querySelectorAll("a[href]").forEach(function (link) {
@@ -211,13 +260,52 @@
                         /^(suggested for you|suggested posts|recommended for you|because you follow|you might like)$/i
                     );
                 }
+
+                var navigationBars = document.querySelectorAll(navigationSelector);
+                if (state.resizeObserver) {
+                    navigationBars.forEach(function (navigation) {
+                        if (state.observedBars.has(navigation)) return;
+                        state.observedBars.add(navigation);
+                        state.resizeObserver.observe(navigation);
+                    });
+                }
+
+                var navSlots = 0;
+                navigationBars.forEach(function (navigation) {
+                    navSlots = Math.max(navSlots, visibleNavigationSlots(navigation));
+                });
+                window.webkit?.messageHandlers?.zeroScrollStatus?.postMessage({
+                    platform: "instagram",
+                    version: 1,
+                    hiddenCount: document.querySelectorAll("[" + marker + '="true"]').length,
+                    navSlots: navSlots,
+                    timestamp: Date.now()
+                });
             },
             schedule: function () {
-                if (state.scheduled) return;
-                state.scheduled = true;
-                window.requestAnimationFrame(function () {
-                    state.scheduled = false;
+                if (state.scheduleTimer !== null) {
+                    window.clearTimeout(state.scheduleTimer);
+                }
+                state.scheduleTimer = window.setTimeout(function () {
+                    state.scheduleTimer = null;
                     state.apply();
+                }, 120);
+            },
+            installNavigationHooks: function () {
+                if (state.navigationHooksInstalled) return;
+                state.navigationHooksInstalled = true;
+
+                ["pushState", "replaceState"].forEach(function (method) {
+                    var original = window.history[method];
+                    if (typeof original !== "function") return;
+                    window.history[method] = function () {
+                        var result = original.apply(this, arguments);
+                        state.schedule();
+                        return result;
+                    };
+                });
+                window.addEventListener("popstate", function () {
+                    state.schedule();
                 });
             },
             install: function () {
@@ -233,6 +321,17 @@
                 }
 
                 state.apply();
+                state.installNavigationHooks();
+                if (!state.resizeObserver && typeof ResizeObserver === "function") {
+                    state.resizeObserver = new ResizeObserver(function () {
+                        state.schedule();
+                    });
+                    document.querySelectorAll(navigationSelector).forEach(function (navigation) {
+                        if (state.observedBars.has(navigation)) return;
+                        state.observedBars.add(navigation);
+                        state.resizeObserver.observe(navigation);
+                    });
+                }
                 if (!state.observer) {
                     state.observer = new MutationObserver(function () {
                         state.schedule();

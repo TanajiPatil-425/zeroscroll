@@ -5,6 +5,7 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject private var appState: AppState
     @AppStorage("zeroscroll.showWhyCard") private var showWhyCard = true
+    let onReloadClean: () -> Void
 
     var body: some View {
         NavigationStack {
@@ -96,6 +97,37 @@ struct SettingsView: View {
                     Text("Focus & Sleep")
                 } footer: {
                     Text("Set the session cap to 0 for unlimited access.")
+                }
+
+                Section {
+                    LabeledContent(
+                        "Instagram",
+                        value: appState.instagramFilterStatus?.summary ?? "Waiting for status"
+                    )
+                    LabeledContent(
+                        "YouTube",
+                        value: appState.youtubeFilterStatus?.summary ?? "Waiting for status"
+                    )
+
+                    Button(action: onReloadClean) {
+                        Label("Reload Clean", systemImage: "arrow.clockwise")
+                    }
+
+                    LabeledContent(
+                        "Sideload Refresh",
+                        value: "\(appState.daysSinceSideloadRefresh) " +
+                            (appState.daysSinceSideloadRefresh == 1
+                             ? "day since update"
+                             : "days since update")
+                    )
+
+                    Text(appState.daysSinceSideloadRefresh >= 5
+                         ? "Refresh soon to avoid interruption."
+                         : "Free Apple ID builds may need refreshing after 7 days.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } header: {
+                    Text("System / Diagnostics")
                 }
             }
             .scrollContentBackground(.hidden)

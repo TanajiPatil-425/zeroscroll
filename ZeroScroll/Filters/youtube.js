@@ -3,7 +3,7 @@
 
     var config = window.__ZEROSCROLL_CONFIG__ || {};
     var settings = {
-        hideShorts: typeof config.hideShorts === "boolean" ? config.hideShorts : true,
+        hideShorts: true,
         hideRecommendations: typeof config.hideRecommendations === "boolean" ? config.hideRecommendations : true,
         hideComments: typeof config.hideComments === "boolean" ? config.hideComments : false,
         blockAds: typeof config.blockAds === "boolean" ? config.blockAds : true,
@@ -14,13 +14,17 @@
     var marker = "data-zeroscroll-youtube-hidden";
     var styleId = "zeroscroll-youtube-filter-style";
     var grayscaleAttribute = "data-zeroscroll-youtube-grayscale";
+    var navigationSelector = "ytm-pivot-bar-renderer";
     var state = window.__ZEROSCROLL_YOUTUBE_FILTER__;
 
     if (!state) {
         state = {
             observer: null,
-            scheduled: false,
+            resizeObserver: null,
+            observedBars: new WeakSet(),
+            scheduleTimer: null,
             waitingForDocument: false,
+            navigationHooksInstalled: false,
             playListenerInstalled: false,
             settings: settings,
             apply: function () {
@@ -35,10 +39,18 @@
                 }
 
                 var css = "[" + marker + '="true"]{display:none!important;}';
-                css += "ytm-pivot-bar-renderer{" +
-                    "display:flex!important;" +
-                    "justify-content:space-around!important;" +
-                    "align-items:center!important;}";
+                css += navigationSelector + "{" +
+                    "display:grid!important;" +
+                    "grid-auto-flow:column!important;" +
+                    "grid-auto-columns:minmax(0,1fr)!important;" +
+                    "align-items:center!important;" +
+                    "justify-items:center!important;" +
+                    "width:100%!important;}";
+                css += navigationSelector + ' > :not([' + marker + '="true"])' + "{" +
+                    "width:100%!important;" +
+                    "min-width:0!important;" +
+                    "flex:none!important;" +
+                    "margin:0!important;}";
                 if (state.settings.hideShorts) {
                     css += [
                         "ytm-reel-shelf-renderer",
@@ -112,6 +124,21 @@
                     ) || element;
                 }
 
+                function visibleNavigationSlots(navigation) {
+                    var slots = new Set();
+                    navigation.querySelectorAll(
+                        "ytm-pivot-bar-item-renderer, [role=\"tab\"], [role=\"menuitem\"]"
+                    ).forEach(function (item) {
+                        var slot = itemFor(item);
+                        if (
+                            slot.getAttribute(marker) === "true" ||
+                            window.getComputedStyle(slot).display === "none"
+                        ) return;
+                        slots.add(slot);
+                    });
+                    return slots.size;
+                }
+
                 if (state.settings.hideShorts) {
                     markMatches("ytm-reel-shelf-renderer");
                     document.querySelectorAll("ytm-rich-section-renderer").forEach(function (section) {
@@ -170,13 +197,52 @@
                         if (!video.paused) video.pause();
                     });
                 }
+
+                var navigationBars = document.querySelectorAll(navigationSelector);
+                if (state.resizeObserver) {
+                    navigationBars.forEach(function (navigation) {
+                        if (state.observedBars.has(navigation)) return;
+                        state.observedBars.add(navigation);
+                        state.resizeObserver.observe(navigation);
+                    });
+                }
+
+                var navSlots = 0;
+                navigationBars.forEach(function (navigation) {
+                    navSlots = Math.max(navSlots, visibleNavigationSlots(navigation));
+                });
+                window.webkit?.messageHandlers?.zeroScrollStatus?.postMessage({
+                    platform: "youtube",
+                    version: 1,
+                    hiddenCount: document.querySelectorAll("[" + marker + '="true"]').length,
+                    navSlots: navSlots,
+                    timestamp: Date.now()
+                });
             },
             schedule: function () {
-                if (state.scheduled) return;
-                state.scheduled = true;
-                window.requestAnimationFrame(function () {
-                    state.scheduled = false;
+                if (state.scheduleTimer !== null) {
+                    window.clearTimeout(state.scheduleTimer);
+                }
+                state.scheduleTimer = window.setTimeout(function () {
+                    state.scheduleTimer = null;
                     state.apply();
+                }, 120);
+            },
+            installNavigationHooks: function () {
+                if (state.navigationHooksInstalled) return;
+                state.navigationHooksInstalled = true;
+
+                ["pushState", "replaceState"].forEach(function (method) {
+                    var original = window.history[method];
+                    if (typeof original !== "function") return;
+                    window.history[method] = function () {
+                        var result = original.apply(this, arguments);
+                        state.schedule();
+                        return result;
+                    };
+                });
+                window.addEventListener("popstate", function () {
+                    state.schedule();
                 });
             },
             install: function () {
@@ -192,6 +258,17 @@
                 }
 
                 state.apply();
+                state.installNavigationHooks();
+                if (!state.resizeObserver && typeof ResizeObserver === "function") {
+                    state.resizeObserver = new ResizeObserver(function () {
+                        state.schedule();
+                    });
+                    document.querySelectorAll(navigationSelector).forEach(function (navigation) {
+                        if (state.observedBars.has(navigation)) return;
+                        state.observedBars.add(navigation);
+                        state.resizeObserver.observe(navigation);
+                    });
+                }
                 if (!state.playListenerInstalled) {
                     document.addEventListener("play", function (event) {
                         var video = event.target;

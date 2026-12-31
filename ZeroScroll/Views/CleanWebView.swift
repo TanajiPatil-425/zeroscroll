@@ -1,11 +1,28 @@
 import Foundation
 import SwiftUI
+import UIKit
 import WebKit
 
 struct CleanWebViewActions {
     let goBack: () -> Void
     let goForward: () -> Void
     let goHome: () -> Void
+    let copyCurrentLink: () -> Void
+}
+
+private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var delegate: WKScriptMessageHandler?
+
+    init(delegate: WKScriptMessageHandler) {
+        self.delegate = delegate
+    }
+
+    func userContentController(
+        _ userContentController: WKUserContentController,
+        didReceive message: WKScriptMessage
+    ) {
+        delegate?.userContentController(userContentController, didReceive: message)
+    }
 }
 
 @MainActor
@@ -47,9 +64,11 @@ struct CleanWebView: UIViewRepresentable {
         configuration.mediaTypesRequiringUserActionForPlayback = []
 
         let userContentController = WKUserContentController()
+        context.coordinator.installMessageHandler(in: userContentController)
         context.coordinator.installScripts(
             in: userContentController,
             configurationScript: configurationScript,
+            earlyHideScript: earlyHideScript,
             filterScript: filterScript
         )
         configuration.userContentController = userContentController
@@ -75,6 +94,10 @@ struct CleanWebView: UIViewRepresentable {
             goHome: { [weak webView] in
                 guard let webView else { return }
                 webView.load(URLRequest(url: self.configuredStartURL))
+            },
+            copyCurrentLink: { [weak webView] in
+                guard let url = webView?.url else { return }
+                UIPasteboard.general.url = url
             }
         ))
 
@@ -98,6 +121,7 @@ struct CleanWebView: UIViewRepresentable {
             coordinator.installScripts(
                 in: webView.configuration.userContentController,
                 configurationScript: newConfigurationScript,
+                earlyHideScript: earlyHideScript,
                 filterScript: filterScript
             )
             coordinator.platform = platform
@@ -164,6 +188,84 @@ struct CleanWebView: UIViewRepresentable {
         }
     }
 
+    private var earlyHideScript: String {
+        switch platform {
+        case .youtube:
+            return """
+            (function () {
+                if (window.location.hostname !== "m.youtube.com") return;
+                var id = "zeroscroll-youtube-early-hide";
+                var css = [
+                    "ytm-reel-shelf-renderer",
+                    "ytm-rich-section-renderer:has(ytm-reel-shelf-renderer)",
+                    "ytm-pivot-bar-item-renderer:has(a[href*='/shorts'])",
+                    "a[href*='/shorts']"
+                ].join(",") + "{display:none!important;}";
+
+                function install() {
+                    var root = document.documentElement;
+                    if (!root) return;
+                    var style = document.getElementById(id);
+                    if (!style) {
+                        style = document.createElement("style");
+                        style.id = id;
+                        root.insertBefore(style, root.firstChild);
+                    }
+                    if (style.textContent !== css) style.textContent = css;
+                }
+
+                install();
+                if (!document.documentElement) {
+                    document.addEventListener("readystatechange", install);
+                }
+            })();
+            """
+        case .instagram:
+            return """
+            (function () {
+                if (window.location.hostname !== "www.instagram.com") return;
+                var id = "zeroscroll-instagram-early-hide";
+                var selectors = [
+                    "a[href^='/reels']",
+                    "a[href^='/reel/']",
+                    "li:has(a[href^='/reels'])",
+                    "li:has(a[href^='/reel/'])",
+                    "section:has(a[href^='/reels'])",
+                    "section:has(a[href^='/reel/'])"
+                ];
+                if (\(appState.hideIGExplore)) {
+                    selectors.push(
+                        "a[href^='/explore']",
+                        "li:has(a[href^='/explore'])",
+                        "section:has(a[href^='/explore'])",
+                        "main [role='region']:has(a[href^='/explore'])"
+                    );
+                }
+                var css = selectors.join(",") + "{display:none!important;}";
+
+                function install() {
+                    var root = document.documentElement;
+                    if (!root) return;
+                    var style = document.getElementById(id);
+                    if (!style) {
+                        style = document.createElement("style");
+                        style.id = id;
+                        root.insertBefore(style, root.firstChild);
+                    }
+                    if (style.textContent !== css) style.textContent = css;
+                }
+
+                install();
+                if (!document.documentElement) {
+                    document.addEventListener("readystatechange", install);
+                }
+            })();
+            """
+        case .settings:
+            preconditionFailure("CleanWebView only supports YouTube and Instagram.")
+        }
+    }
+
     private func loadFilterScript() -> String {
         let resourceName: String
         switch platform {
@@ -193,30 +295,47 @@ struct CleanWebView: UIViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         var parent: CleanWebView
         weak var webView: WKWebView?
         var platform: PlatformTab?
         var startURL: URL?
         var reloadToken: Int?
         private(set) var configurationScript = ""
+        private(set) var earlyHideScript = ""
         private(set) var filterScript = ""
         private var lastSynchronizedSource: String?
+        private var statusHandlerInstalled = false
 
         init(parent: CleanWebView) {
             self.parent = parent
             super.init()
         }
 
+        func installMessageHandler(in userContentController: WKUserContentController) {
+            guard !statusHandlerInstalled else { return }
+            userContentController.add(
+                WeakScriptMessageHandler(delegate: self),
+                name: "zeroScrollStatus"
+            )
+            statusHandlerInstalled = true
+        }
+
         func installScripts(
             in userContentController: WKUserContentController,
             configurationScript: String,
+            earlyHideScript: String,
             filterScript: String
         ) {
             userContentController.removeAllUserScripts()
             userContentController.addUserScript(WKUserScript(
                 source: configurationScript,
-                injectionTime: .atDocumentEnd,
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: true
+            ))
+            userContentController.addUserScript(WKUserScript(
+                source: earlyHideScript,
+                injectionTime: .atDocumentStart,
                 forMainFrameOnly: true
             ))
             userContentController.addUserScript(WKUserScript(
@@ -225,12 +344,46 @@ struct CleanWebView: UIViewRepresentable {
                 forMainFrameOnly: true
             ))
             self.configurationScript = configurationScript
+            self.earlyHideScript = earlyHideScript
             self.filterScript = filterScript
+        }
+
+        func userContentController(
+            _ userContentController: WKUserContentController,
+            didReceive message: WKScriptMessage
+        ) {
+            guard
+                message.name == "zeroScrollStatus",
+                message.frameInfo.isMainFrame,
+                let payload = message.body as? [String: Any],
+                let platformName = payload["platform"] as? String,
+                let statusPlatform = PlatformTab(rawValue: platformName),
+                statusPlatform != .settings,
+                isFilterStatusHost(
+                    message.frameInfo.securityOrigin.host.lowercased(),
+                    for: statusPlatform
+                ),
+                let version = payload["version"] as? Int,
+                let hiddenCount = payload["hiddenCount"] as? Int,
+                let navSlots = payload["navSlots"] as? Int,
+                let timestamp = payload["timestamp"] as? Double,
+                timestamp.isFinite
+            else {
+                return
+            }
+
+            parent.appState.recordFilterStatus(
+                platform: statusPlatform,
+                version: version,
+                hiddenCount: hiddenCount,
+                navSlots: navSlots,
+                timestamp: Date(timeIntervalSince1970: timestamp / 1_000)
+            )
         }
 
         func synchronizeConfiguration(in webView: WKWebView) {
             guard webView.url != nil, !webView.isLoading else { return }
-            let source = configurationScript + "\n" + filterScript
+            let source = configurationScript + "\n" + earlyHideScript + "\n" + filterScript
             guard source != lastSynchronizedSource else { return }
             lastSynchronizedSource = source
 
@@ -329,7 +482,10 @@ struct CleanWebView: UIViewRepresentable {
                 return path.contains("/shorts")
             case .instagram:
                 guard isHost(host, within: "instagram.com") else { return false }
-                if path.contains("/reels") { return true }
+                if path == "/reel" || path.hasPrefix("/reel/") ||
+                    path == "/reels" || path.hasPrefix("/reels/") {
+                    return true
+                }
                 return parent.appState.hideIGExplore && path.contains("/explore")
             case .settings:
                 return false
@@ -338,6 +494,17 @@ struct CleanWebView: UIViewRepresentable {
 
         private func isHost(_ host: String, within domain: String) -> Bool {
             host == domain || host.hasSuffix("." + domain)
+        }
+
+        private func isFilterStatusHost(_ host: String, for platform: PlatformTab) -> Bool {
+            switch platform {
+            case .youtube:
+                isHost(host, within: "youtube.com")
+            case .instagram:
+                isHost(host, within: "instagram.com")
+            case .settings:
+                false
+            }
         }
 
         private func updateNavigationState(_ webView: WKWebView) {

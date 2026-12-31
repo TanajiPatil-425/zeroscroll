@@ -57,6 +57,17 @@ enum InstagramStartPage: String, CaseIterable, Identifiable {
     }
 }
 
+struct FilterHealthStatus: Equatable {
+    let version: Int
+    let hiddenCount: Int
+    let navSlots: Int
+    let timestamp: Date
+
+    var summary: String {
+        "active • \(navSlots) nav slots"
+    }
+}
+
 @MainActor
 final class AppState: ObservableObject {
     @Published var selectedTab: PlatformTab = .youtube
@@ -132,6 +143,9 @@ final class AppState: ObservableObject {
     @Published var igSecondsToday = 0 {
         didSet { defaults.set(igSecondsToday, forKey: Keys.igSecondsToday) }
     }
+    @Published private(set) var youtubeFilterStatus: FilterHealthStatus? = nil
+    @Published private(set) var instagramFilterStatus: FilterHealthStatus? = nil
+    @Published private(set) var sideloadRefreshDate = Date()
 
     private let defaults: UserDefaults
     private var usageTimer: Timer?
@@ -151,8 +165,27 @@ final class AppState: ObservableObject {
         hardModeEnabled && isSessionActive
     }
 
+    var daysSinceSideloadRefresh: Int {
+        max(0, Calendar.current.dateComponents(
+            [.day],
+            from: sideloadRefreshDate,
+            to: Date()
+        ).day ?? 0)
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+
+        let marketingVersion =
+            Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
+        let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
+        let buildVersion = "\(marketingVersion)-\(buildNumber)"
+        if defaults.string(forKey: Keys.sideloadBuildVersion) != buildVersion ||
+            defaults.object(forKey: Keys.sideloadRefreshDate) == nil {
+            defaults.set(buildVersion, forKey: Keys.sideloadBuildVersion)
+            defaults.set(Date(), forKey: Keys.sideloadRefreshDate)
+        }
+        sideloadRefreshDate = defaults.object(forKey: Keys.sideloadRefreshDate) as? Date ?? Date()
 
         hideYTRecommendations = defaults.object(forKey: Keys.hideYTRecommendations) as? Bool ?? true
         hideYTComments = defaults.object(forKey: Keys.hideYTComments) as? Bool ?? false
@@ -189,6 +222,29 @@ final class AppState: ObservableObject {
             defaults.set(today, forKey: Keys.usageDate)
             defaults.set(0, forKey: Keys.ytSecondsToday)
             defaults.set(0, forKey: Keys.igSecondsToday)
+        }
+    }
+
+    func recordFilterStatus(
+        platform: PlatformTab,
+        version: Int,
+        hiddenCount: Int,
+        navSlots: Int,
+        timestamp: Date
+    ) {
+        let status = FilterHealthStatus(
+            version: version,
+            hiddenCount: max(0, hiddenCount),
+            navSlots: max(0, navSlots),
+            timestamp: timestamp
+        )
+        switch platform {
+        case .youtube:
+            youtubeFilterStatus = status
+        case .instagram:
+            instagramFilterStatus = status
+        case .settings:
+            break
         }
     }
 
@@ -269,5 +325,7 @@ final class AppState: ObservableObject {
         static let ytSecondsToday = "ytSecondsToday"
         static let igSecondsToday = "igSecondsToday"
         static let usageDate = "usageDate"
+        static let sideloadBuildVersion = "sideloadBuildVersion"
+        static let sideloadRefreshDate = "sideloadRefreshDate"
     }
 }
