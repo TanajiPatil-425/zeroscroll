@@ -367,7 +367,7 @@ struct CleanWebView: UIViewRepresentable {
                         "[role='navigation'] li:has(a[href^='/explore'])"
                     );
                 }
-                if (/^\/reels?(?:\/|$)/.test(window.location.pathname)) {
+                if (/^\\/reels?(?:\\/|$)/.test(window.location.pathname)) {
                     selectors.push("main", "[role='main']");
                 }
                 var css = selectors.join(",") + "{display:none!important;}";
