@@ -11,9 +11,13 @@ struct ZeroScrollApp: App {
             ContentView()
                 .environmentObject(appState)
                 .preferredColorScheme(.dark)
+                .onOpenURL { url in
+                    appState.handleIncomingURL(url)
+                }
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     switch phase {
                     case .active:
+                        appState.configureAudioSession()
                         appState.startTracking()
                     case .background, .inactive:
                         appState.stopTracking()

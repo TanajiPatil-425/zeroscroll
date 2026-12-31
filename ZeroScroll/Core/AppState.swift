@@ -1,3 +1,4 @@
+import AVFAudio
 import Combine
 import Foundation
 
@@ -29,6 +30,18 @@ enum UsageGuardrailLevel {
     case normal
     case amber
     case red
+}
+
+struct IncomingWebNavigation: Identifiable {
+    let id: UUID
+    let platform: PlatformTab
+    let url: URL
+
+    init(platform: PlatformTab, url: URL) {
+        id = UUID()
+        self.platform = platform
+        self.url = url
+    }
 }
 
 enum YouTubeStartPage: String, CaseIterable, Identifiable {
@@ -79,7 +92,13 @@ struct FilterHealthStatus: Equatable {
 
 @MainActor
 final class AppState: ObservableObject {
-    @Published var selectedTab: PlatformTab = .youtube
+    @Published var selectedTab: PlatformTab = .youtube {
+        didSet {
+            if selectedTab == .settings {
+                isTopBarCollapsed = false
+            }
+        }
+    }
 
     @Published private(set) var hideShorts = true
     @Published var hideYTRecommendations = true {
@@ -147,6 +166,20 @@ final class AppState: ObservableObject {
             }
         }
     }
+    @Published var autoHideTopBarEnabled = true {
+        didSet {
+            defaults.set(autoHideTopBarEnabled, forKey: Keys.autoHideTopBarEnabled)
+            if !autoHideTopBarEnabled {
+                isTopBarCollapsed = false
+            }
+        }
+    }
+    @Published var backgroundAudioEnabled = true {
+        didSet {
+            defaults.set(backgroundAudioEnabled, forKey: Keys.backgroundAudioEnabled)
+            configureAudioSession()
+        }
+    }
     @Published var sessionCapMinutes = 20 {
         didSet { defaults.set(sessionCapMinutes, forKey: Keys.sessionCapMinutes) }
     }
@@ -172,10 +205,12 @@ final class AppState: ObservableObject {
     @Published private(set) var youtubeFilterStatus: FilterHealthStatus? = nil
     @Published private(set) var instagramFilterStatus: FilterHealthStatus? = nil
     @Published private(set) var sideloadRefreshDate = Date()
+    @Published private(set) var incomingNavigation: IncomingWebNavigation?
 
     private let defaults: UserDefaults
     private var usageTimer: Timer?
     private var hasActivated = false
+    private var bypassEntryGateForNextActivation = false
     private var inactiveSince: Date?
     @Published private var dismissedGuardrailPlatforms = Set<PlatformTab>()
     @Published private var guardrailSnoozedUntil: [PlatformTab: Date] = [:]
@@ -183,6 +218,7 @@ final class AppState: ObservableObject {
     @Published private(set) var isIntentionalEntryGatePresented = false
     @Published private(set) var intentionalEntryGateCountdown = 3
     @Published private(set) var intentionalEntryGateGeneration = 0
+    @Published private(set) var isTopBarCollapsed = false
 
     var isSleepModeActive: Bool {
         guard sleepModeEnabled else { return false }
@@ -209,7 +245,7 @@ final class AppState: ObservableObject {
         guard let platform = activeWebPlatform,
               (activePlatformUsageSeconds ?? 0) >= 15 * 60,
               !dismissedGuardrailPlatforms.contains(platform),
-              (guardrailSnoozedUntil[platform] ?? .distantPast) <= Date()
+              !isGuardrailSnoozed(platform, at: Date())
         else {
             return nil
         }
@@ -282,6 +318,8 @@ final class AppState: ObservableObject {
 
         intentionalEntryGateEnabled =
             defaults.object(forKey: Keys.intentionalEntryGateEnabled) as? Bool ?? false
+        autoHideTopBarEnabled = defaults.object(forKey: Keys.autoHideTopBarEnabled) as? Bool ?? true
+        backgroundAudioEnabled = defaults.object(forKey: Keys.backgroundAudioEnabled) as? Bool ?? true
         sessionCapMinutes = defaults.object(forKey: Keys.sessionCapMinutes) as? Int ?? 20
         sleepModeEnabled = defaults.object(forKey: Keys.sleepModeEnabled) as? Bool ?? false
         sleepStartHour = defaults.object(forKey: Keys.sleepStartHour) as? Int ?? 22
@@ -299,6 +337,7 @@ final class AppState: ObservableObject {
             defaults.set(0, forKey: Keys.ytSecondsToday)
             defaults.set(0, forKey: Keys.igSecondsToday)
         }
+        loadGuardrailSnoozes()
     }
 
     func recordFilterStatus(
@@ -329,10 +368,28 @@ final class AppState: ObservableObject {
         defaults.set(sideloadRefreshDate, forKey: Keys.sideloadRefreshDate)
     }
 
+    func configureAudioSession() {
+        let audioSession = AVAudioSession.sharedInstance()
+        do {
+            if backgroundAudioEnabled {
+                try audioSession.setCategory(.playback, mode: .default, options: [])
+                try audioSession.setActive(true)
+            } else {
+                try audioSession.setActive(false, options: [.notifyOthersOnDeactivation])
+            }
+        } catch {
+            NSLog("ZeroScroll audio session configuration failed: %@", error.localizedDescription)
+        }
+    }
+
     func startTracking() {
         guard usageTimer == nil else { return }
+        clearExpiredGuardrailSnoozes()
         let now = Date()
-        let shouldPresentEntryGate = intentionalEntryGateEnabled &&
+        let shouldBypassEntryGate = bypassEntryGateForNextActivation
+        bypassEntryGateForNextActivation = false
+        let shouldPresentEntryGate = !shouldBypassEntryGate &&
+            intentionalEntryGateEnabled &&
             (!hasActivated || inactiveSince.map { now.timeIntervalSince($0) >= 15 * 60 } == true)
         hasActivated = true
         inactiveSince = nil
@@ -345,6 +402,60 @@ final class AppState: ObservableObject {
                 self?.recordUsageSecond()
             }
         }
+    }
+
+    func handleIncomingURL(_ incomingURL: URL) {
+        guard
+            let components = URLComponents(url: incomingURL, resolvingAgainstBaseURL: false),
+            components.scheme?.lowercased() == "zeroscroll",
+            components.host?.lowercased() == "open",
+            let urlItems = components.queryItems?.filter({ $0.name == "url" }),
+            urlItems.count == 1,
+            let rawDestination = urlItems.first?.value,
+            let destination = URL(string: rawDestination),
+            let destinationComponents = URLComponents(
+                url: destination,
+                resolvingAgainstBaseURL: false
+            ),
+            destinationComponents.user == nil,
+            destinationComponents.password == nil,
+            let scheme = destinationComponents.scheme?.lowercased(),
+            scheme == "http" || scheme == "https",
+            let host = destinationComponents.host?.lowercased()
+        else {
+            return
+        }
+
+        let platform: PlatformTab
+        switch host {
+        case "youtube.com", "m.youtube.com", "www.youtube.com", "music.youtube.com", "youtu.be":
+            platform = .youtube
+        case "instagram.com", "www.instagram.com":
+            platform = .instagram
+        default:
+            return
+        }
+
+        selectedTab = platform
+        isTopBarCollapsed = false
+        incomingNavigation = IncomingWebNavigation(platform: platform, url: destination)
+        if isSessionActive {
+            isIntentionalEntryGatePresented = false
+        } else {
+            bypassEntryGateForNextActivation = true
+        }
+    }
+
+    func consumeIncomingNavigation(id: UUID) {
+        guard incomingNavigation?.id == id else { return }
+        incomingNavigation = nil
+    }
+
+    func setTopBarCollapsed(_ collapsed: Bool, for platform: PlatformTab) {
+        guard activeWebPlatform == platform else { return }
+        let nextValue = autoHideTopBarEnabled && collapsed
+        guard isTopBarCollapsed != nextValue else { return }
+        isTopBarCollapsed = nextValue
     }
 
     func stopTracking() {
@@ -362,7 +473,10 @@ final class AppState: ObservableObject {
     }
 
     func snoozeGuardrail(for platform: PlatformTab) {
-        guardrailSnoozedUntil[platform] = Date().addingTimeInterval(60 * 60)
+        guard let key = guardrailSnoozeKey(for: platform) else { return }
+        let snoozedUntil = Date().addingTimeInterval(60 * 60)
+        guardrailSnoozedUntil[platform] = snoozedUntil
+        defaults.set(snoozedUntil.timeIntervalSince1970, forKey: key)
     }
 
     func presentIntentionalEntryGate() {
@@ -397,6 +511,7 @@ final class AppState: ObservableObject {
     }
 
     private func recordUsageSecond() {
+        clearExpiredGuardrailSnoozes()
         let today = Self.todayIdentifier()
         if defaults.string(forKey: Keys.usageDate) != today {
             resetTodayUsage()
@@ -409,6 +524,61 @@ final class AppState: ObservableObject {
             igSecondsToday += 1
         case .settings:
             break
+        }
+    }
+
+    private func loadGuardrailSnoozes() {
+        let now = Date()
+        for platform in [PlatformTab.youtube, .instagram] {
+            guard let key = guardrailSnoozeKey(for: platform),
+                  let storedValue = defaults.object(forKey: key)
+            else {
+                continue
+            }
+
+            guard let timestamp = storedValue as? TimeInterval, timestamp.isFinite else {
+                defaults.removeObject(forKey: key)
+                continue
+            }
+
+            let snoozedUntil = Date(timeIntervalSince1970: timestamp)
+            if snoozedUntil > now {
+                guardrailSnoozedUntil[platform] = snoozedUntil
+            } else {
+                defaults.removeObject(forKey: key)
+            }
+        }
+    }
+
+    private func clearExpiredGuardrailSnoozes(at date: Date = Date()) {
+        let expiredPlatforms = guardrailSnoozedUntil.compactMap { entry in
+            entry.value <= date ? entry.key : nil
+        }
+        for platform in expiredPlatforms {
+            guardrailSnoozedUntil[platform] = nil
+            if let key = guardrailSnoozeKey(for: platform) {
+                defaults.removeObject(forKey: key)
+            }
+        }
+    }
+
+    private func isGuardrailSnoozed(_ platform: PlatformTab, at date: Date) -> Bool {
+        guard let snoozedUntil = guardrailSnoozedUntil[platform] else { return false }
+        guard snoozedUntil > date else {
+            if let key = guardrailSnoozeKey(for: platform) {
+                defaults.removeObject(forKey: key)
+            }
+            return false
+        }
+        return true
+    }
+
+    private func guardrailSnoozeKey(for platform: PlatformTab) -> String? {
+        switch platform {
+        case .youtube, .instagram:
+            "\(Keys.guardrailSnoozedUntilPrefix)\(platform.rawValue)"
+        case .settings:
+            nil
         }
     }
 
@@ -444,5 +614,8 @@ final class AppState: ObservableObject {
         static let sideloadBuildVersion = "sideloadBuildVersion"
         static let sideloadRefreshDate = "sideloadRefreshDate"
         static let intentionalEntryGateEnabled = "intentionalEntryGateEnabled"
+        static let autoHideTopBarEnabled = "autoHideTopBarEnabled"
+        static let backgroundAudioEnabled = "backgroundAudioEnabled"
+        static let guardrailSnoozedUntilPrefix = "guardrailSnoozedUntil."
     }
 }

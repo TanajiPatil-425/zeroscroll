@@ -65,6 +65,7 @@ struct CleanWebView: UIViewRepresentable {
         configuration.websiteDataStore = WKWebsiteDataStore.default()
         configuration.allowsInlineMediaPlayback = true
         configuration.mediaTypesRequiringUserActionForPlayback = []
+        configuration.allowsPictureInPictureMediaPlayback = true
 
         let userContentController = WKUserContentController()
         context.coordinator.installMessageHandler(in: userContentController)
@@ -72,19 +73,26 @@ struct CleanWebView: UIViewRepresentable {
             in: userContentController,
             configurationScript: configurationScript,
             earlyHideScript: earlyHideScript,
-            filterScript: filterScript
+            filterScript: filterScript,
+            backgroundAudioScript: backgroundAudioScript
         )
         configuration.userContentController = userContentController
 
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
+        context.coordinator.attachScrollViewDelegate(to: webView.scrollView)
 
         context.coordinator.webView = webView
         context.coordinator.platform = platform
         context.coordinator.startURL = configuredStartURL
         context.coordinator.reloadToken = reloadToken
         context.coordinator.observeNavigationState(of: webView)
+
+        let initialNavigation = appState.incomingNavigation?.platform == platform
+            ? appState.incomingNavigation
+            : nil
+        context.coordinator.lastIncomingNavigationID = initialNavigation?.id
 
         onActions?(CleanWebViewActions(
             goBack: { [weak webView] in
@@ -106,13 +114,20 @@ struct CleanWebView: UIViewRepresentable {
             }
         ))
 
-        webView.load(URLRequest(url: configuredStartURL))
+        webView.load(URLRequest(url: initialNavigation?.url ?? configuredStartURL))
+        if let initialNavigation {
+            let state = appState
+            Task { @MainActor in
+                state.consumeIncomingNavigation(id: initialNavigation.id)
+            }
+        }
         return webView
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
         let coordinator = context.coordinator
         coordinator.parent = self
+        coordinator.attachScrollViewDelegate(to: webView.scrollView)
 
         let newStartURL = configuredStartURL
         let startURLChanged = coordinator.startURL != newStartURL
@@ -120,14 +135,22 @@ struct CleanWebView: UIViewRepresentable {
         let platformChanged = coordinator.platform != platform
         let newConfigurationScript = configurationScript
         let configurationChanged = coordinator.configurationScript != newConfigurationScript
+        let newBackgroundAudioScript = backgroundAudioScript
+        let backgroundAudioScriptChanged =
+            coordinator.backgroundAudioScript != newBackgroundAudioScript
+        let incomingNavigation = appState.incomingNavigation
+        let shouldLoadIncomingNavigation =
+            incomingNavigation?.platform == platform &&
+            incomingNavigation?.id != coordinator.lastIncomingNavigationID
 
-        if platformChanged || configurationChanged {
+        if platformChanged || configurationChanged || backgroundAudioScriptChanged {
             let filterScript = platformChanged ? loadFilterScript() : coordinator.filterScript
             coordinator.installScripts(
                 in: webView.configuration.userContentController,
                 configurationScript: newConfigurationScript,
                 earlyHideScript: earlyHideScript,
-                filterScript: filterScript
+                filterScript: filterScript,
+                backgroundAudioScript: newBackgroundAudioScript
             )
             coordinator.platform = platform
         }
@@ -135,13 +158,24 @@ struct CleanWebView: UIViewRepresentable {
         coordinator.startURL = newStartURL
         coordinator.reloadToken = reloadToken
 
-        if startURLChanged {
+        if shouldLoadIncomingNavigation, let incomingNavigation {
+            coordinator.lastIncomingNavigationID = incomingNavigation.id
+            webView.load(URLRequest(url: incomingNavigation.url))
+            let state = appState
+            Task { @MainActor in
+                state.consumeIncomingNavigation(id: incomingNavigation.id)
+            }
+        } else if startURLChanged {
             webView.load(URLRequest(url: newStartURL))
         } else if reloadTokenChanged {
             coordinator.reloadClean(webView)
-        } else if platformChanged || configurationChanged {
+        } else if platformChanged || configurationChanged || backgroundAudioScriptChanged {
             coordinator.synchronizeConfiguration(in: webView)
         }
+    }
+
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        coordinator.detachScrollViewDelegate(from: uiView.scrollView)
     }
 
     private var configuredStartURL: URL {
@@ -191,6 +225,88 @@ struct CleanWebView: UIViewRepresentable {
         case .settings:
             preconditionFailure("CleanWebView only supports YouTube and Instagram.")
         }
+    }
+
+    private var backgroundAudioScript: String? {
+        guard platform == .youtube, appState.backgroundAudioEnabled else { return nil }
+        return """
+        (function () {
+            var allowedHosts = ["m.youtube.com", "www.youtube.com", "music.youtube.com"];
+            if (allowedHosts.indexOf(window.location.hostname.toLowerCase()) === -1) return;
+
+            var stateKey = "__ZEROSCROLL_BACKGROUND_AUDIO_VISIBILITY__";
+            if (window[stateKey]) return;
+
+            var hiddenPrototype = Object.getOwnPropertyDescriptor(Document.prototype, "hidden");
+            var visibilityPrototype = Object.getOwnPropertyDescriptor(Document.prototype, "visibilityState");
+            if (!hiddenPrototype || !hiddenPrototype.get ||
+                !visibilityPrototype || !visibilityPrototype.get) return;
+
+            var originalHidden = Object.getOwnPropertyDescriptor(document, "hidden");
+            var originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState");
+            var isActuallyHidden = function () {
+                return hiddenPrototype.get.call(document);
+            };
+            var hasActiveAudio = function () {
+                return Array.prototype.some.call(
+                    document.querySelectorAll("audio, video"),
+                    function (media) {
+                        return !media.paused && !media.ended &&
+                            media.readyState >= 2 && !media.muted && media.volume > 0;
+                    }
+                );
+            };
+            var keepVisibleForAudio = function () {
+                return isActuallyHidden() && hasActiveAudio();
+            };
+            var visibilityHandler = function (event) {
+                if (keepVisibleForAudio()) event.stopImmediatePropagation();
+            };
+
+            Object.defineProperty(document, "hidden", {
+                configurable: true,
+                get: function () {
+                    return keepVisibleForAudio() ? false : hiddenPrototype.get.call(document);
+                }
+            });
+            Object.defineProperty(document, "visibilityState", {
+                configurable: true,
+                get: function () {
+                    return keepVisibleForAudio()
+                        ? "visible"
+                        : visibilityPrototype.get.call(document);
+                }
+            });
+            document.addEventListener("visibilitychange", visibilityHandler, true);
+            window[stateKey] = {
+                originalHidden: originalHidden,
+                originalVisibility: originalVisibility,
+                visibilityHandler: visibilityHandler
+            };
+        })();
+        """
+    }
+
+    private var backgroundAudioCleanupScript: String {
+        """
+        (function () {
+            var stateKey = "__ZEROSCROLL_BACKGROUND_AUDIO_VISIBILITY__";
+            var state = window[stateKey];
+            if (!state) return;
+            document.removeEventListener("visibilitychange", state.visibilityHandler, true);
+            if (state.originalHidden) {
+                Object.defineProperty(document, "hidden", state.originalHidden);
+            } else {
+                delete document.hidden;
+            }
+            if (state.originalVisibility) {
+                Object.defineProperty(document, "visibilityState", state.originalVisibility);
+            } else {
+                delete document.visibilityState;
+            }
+            delete window[stateKey];
+        })();
+        """
     }
 
     private var earlyHideScript: String {
@@ -308,20 +424,26 @@ struct CleanWebView: UIViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler, UIScrollViewDelegate {
         var parent: CleanWebView
         weak var webView: WKWebView?
+        weak var previousScrollViewDelegate: UIScrollViewDelegate?
         var platform: PlatformTab?
         var startURL: URL?
         var reloadToken: Int?
+        var lastIncomingNavigationID: UUID?
         private(set) var configurationScript = ""
         private(set) var earlyHideScript = ""
         private(set) var filterScript = ""
+        private(set) var backgroundAudioScript: String?
         private var lastSynchronizedSource: String?
         private var statusHandlerInstalled = false
         private var backObservation: NSKeyValueObservation?
         private var forwardObservation: NSKeyValueObservation?
         private var lastNavigationFailed = false
+        private var previousContentOffsetY: CGFloat?
+        private var accumulatedDownwardScroll: CGFloat = 0
+        private var accumulatedUpwardScroll: CGFloat = 0
 
         init(parent: CleanWebView) {
             self.parent = parent
@@ -351,6 +473,95 @@ struct CleanWebView: UIViewRepresentable {
             }
         }
 
+        func attachScrollViewDelegate(to scrollView: UIScrollView) {
+            guard scrollView.delegate !== self else { return }
+            previousScrollViewDelegate = scrollView.delegate
+            scrollView.delegate = self
+        }
+
+        func detachScrollViewDelegate(from scrollView: UIScrollView) {
+            if scrollView.delegate === self {
+                scrollView.delegate = previousScrollViewDelegate
+            }
+            previousScrollViewDelegate = nil
+        }
+
+        override func responds(to aSelector: Selector!) -> Bool {
+            super.responds(to: aSelector) ||
+                previousScrollViewDelegate?.responds(to: aSelector) == true
+        }
+
+        override func forwardingTarget(for aSelector: Selector!) -> Any? {
+            guard let previousScrollViewDelegate,
+                  previousScrollViewDelegate.responds(to: aSelector)
+            else {
+                return super.forwardingTarget(for: aSelector)
+            }
+            return previousScrollViewDelegate
+        }
+
+        func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            defer {
+                previousScrollViewDelegate?.scrollViewDidScroll?(scrollView)
+            }
+
+            guard let platform,
+                  webView?.scrollView === scrollView
+            else {
+                return
+            }
+
+            let offsetY = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+            let visibleHeight = scrollView.bounds.height -
+                scrollView.adjustedContentInset.top -
+                scrollView.adjustedContentInset.bottom
+            let contentHeight = scrollView.contentSize.height
+            let isAtBottomOrContentFits = contentHeight <= visibleHeight ||
+                offsetY + visibleHeight >= contentHeight - 2
+            guard parent.appState.autoHideTopBarEnabled,
+                  parent.appState.selectedTab == platform
+            else {
+                previousContentOffsetY = offsetY
+                accumulatedDownwardScroll = 0
+                accumulatedUpwardScroll = 0
+                parent.appState.setTopBarCollapsed(false, for: platform)
+                return
+            }
+
+            if offsetY <= 1 {
+                previousContentOffsetY = offsetY
+                accumulatedDownwardScroll = 0
+                accumulatedUpwardScroll = 0
+                parent.appState.setTopBarCollapsed(false, for: platform)
+                return
+            }
+
+            guard let previousContentOffsetY else {
+                self.previousContentOffsetY = offsetY
+                return
+            }
+
+            let delta = offsetY - previousContentOffsetY
+            self.previousContentOffsetY = offsetY
+            if delta > 0 {
+                accumulatedDownwardScroll += delta
+                accumulatedUpwardScroll = 0
+                if accumulatedDownwardScroll >= 32 {
+                    parent.appState.setTopBarCollapsed(true, for: platform)
+                }
+            } else if delta < 0 {
+                guard !isAtBottomOrContentFits else {
+                    accumulatedUpwardScroll = 0
+                    return
+                }
+                accumulatedUpwardScroll -= delta
+                accumulatedDownwardScroll = 0
+                if accumulatedUpwardScroll >= 12 {
+                    parent.appState.setTopBarCollapsed(false, for: platform)
+                }
+            }
+        }
+
         func reloadClean(_ webView: WKWebView) {
             let shouldLoadStartURL = lastNavigationFailed || webView.url == nil
             lastNavigationFailed = false
@@ -376,7 +587,8 @@ struct CleanWebView: UIViewRepresentable {
             in userContentController: WKUserContentController,
             configurationScript: String,
             earlyHideScript: String,
-            filterScript: String
+            filterScript: String,
+            backgroundAudioScript: String?
         ) {
             userContentController.removeAllUserScripts()
             userContentController.addUserScript(WKUserScript(
@@ -389,6 +601,13 @@ struct CleanWebView: UIViewRepresentable {
                 injectionTime: .atDocumentStart,
                 forMainFrameOnly: true
             ))
+            if let backgroundAudioScript {
+                userContentController.addUserScript(WKUserScript(
+                    source: backgroundAudioScript,
+                    injectionTime: .atDocumentStart,
+                    forMainFrameOnly: true
+                ))
+            }
             userContentController.addUserScript(WKUserScript(
                 source: filterScript,
                 injectionTime: .atDocumentEnd,
@@ -397,6 +616,7 @@ struct CleanWebView: UIViewRepresentable {
             self.configurationScript = configurationScript
             self.earlyHideScript = earlyHideScript
             self.filterScript = filterScript
+            self.backgroundAudioScript = backgroundAudioScript
         }
 
         func userContentController(
@@ -434,7 +654,14 @@ struct CleanWebView: UIViewRepresentable {
 
         func synchronizeConfiguration(in webView: WKWebView) {
             guard webView.url != nil, !webView.isLoading else { return }
-            let source = configurationScript + "\n" + earlyHideScript + "\n" + filterScript
+            let audioVisibilitySource: String
+            if parent.platform == .youtube {
+                audioVisibilitySource = backgroundAudioScript ?? parent.backgroundAudioCleanupScript
+            } else {
+                audioVisibilitySource = ""
+            }
+            let source = configurationScript + "\n" + earlyHideScript + "\n" +
+                filterScript + "\n" + audioVisibilitySource
             guard source != lastSynchronizedSource else { return }
             lastSynchronizedSource = source
 

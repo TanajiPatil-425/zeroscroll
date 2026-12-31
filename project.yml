@@ -8,6 +8,12 @@ targets:
   ZeroScroll:
     type: application
     platform: iOS
+    info:
+      properties:
+        CFBundleURLTypes:
+          - CFBundleURLName: com.tanaji.zeroscroll
+            CFBundleURLSchemes:
+              - zeroscroll
     sources:
       - path: ZeroScroll
         excludes:

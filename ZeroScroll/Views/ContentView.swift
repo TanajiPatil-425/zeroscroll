@@ -24,10 +24,17 @@ struct ContentView: View {
             Color.black.ignoresSafeArea()
 
             VStack(spacing: 0) {
-                topBar
-                divider
+                if shouldCollapseTopBar {
+                    collapsedTopBarPill
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                } else {
+                    topBar
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                    divider
+                }
                 platformContent
             }
+            .animation(.easeInOut(duration: 0.22), value: shouldCollapseTopBar)
         }
         .preferredColorScheme(.dark)
         .task(id: appState.intentionalEntryGateGeneration) {
@@ -89,6 +96,39 @@ struct ContentView: View {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             guard !Task.isCancelled else { return }
             copiedPlatform = nil
+        }
+    }
+
+    @ViewBuilder
+    private var collapsedTopBarPill: some View {
+        if let activePlatform {
+            HStack {
+                Spacer(minLength: 0)
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    appState.setTopBarCollapsed(false, for: activePlatform)
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("\(activePlatform == .youtube ? "YT" : "IG") • " +
+                             "\(appState.formattedMinutes(for: activePlatform))")
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
+                    }
+                    .foregroundStyle(.white.opacity(0.82))
+                    .padding(.horizontal, 11)
+                    .frame(minHeight: 34)
+                    .background(Color.white.opacity(0.1), in: Capsule())
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Show browser controls")
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 4)
+            .background(Color.black)
         }
     }
 
@@ -373,6 +413,13 @@ struct ContentView: View {
 
     private var activePlatform: PlatformTab? {
         appState.activeWebPlatform
+    }
+
+    private var shouldCollapseTopBar: Bool {
+        appState.autoHideTopBarEnabled &&
+            appState.isTopBarCollapsed &&
+            appState.selectedTab != .settings &&
+            !appState.isIntentionalEntryGatePresented
     }
 
     private var usagePillForeground: Color {

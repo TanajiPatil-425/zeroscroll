@@ -33,6 +33,20 @@ struct SettingsView: View {
                     }
                 }
 
+                Section("Browsing") {
+                    Toggle("Auto-Hide Top Bar", isOn: $appState.autoHideTopBarEnabled)
+                    Text("Collapse controls while scrolling.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+
+                Section("Playback") {
+                    Toggle("Background Audio", isOn: $appState.backgroundAudioEnabled)
+                    Text("Keep YouTube playing when screen locks.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+
                 Section("YouTube") {
                     Picker("Start page", selection: $appState.preferredYTStartPage) {
                         ForEach(YouTubeStartPage.allCases) { page in
