@@ -9,11 +9,14 @@ targets:
     type: application
     platform: iOS
     info:
+      path: ZeroScroll/Info.plist
       properties:
         CFBundleURLTypes:
           - CFBundleURLName: com.tanaji.zeroscroll
             CFBundleURLSchemes:
               - zeroscroll
+        UIBackgroundModes:
+          - audio
     sources:
       - path: ZeroScroll
         excludes:
@@ -30,4 +33,3 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: ZeroScroll
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
-        INFOPLIST_KEY_UIBackgroundModes: audio
