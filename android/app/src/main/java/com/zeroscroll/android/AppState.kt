@@ -60,35 +60,66 @@ class AppState(context: Context) {
         private set
     val loadErrorMessages = mutableStateMapOf<PlatformTab, String>()
 
-    var hideYTRecommendations by BooleanPreference(preferences, "hideYTRecommendations", true, ::filtersChanged)
-    var hideYTComments by BooleanPreference(preferences, "hideYTComments", false, ::filtersChanged)
-    var blockYTAds by BooleanPreference(preferences, "blockYTAds", true, ::filtersChanged)
-    var blockEndScreens by BooleanPreference(preferences, "blockEndScreens", true, ::filtersChanged)
-    var stopAutoplay by BooleanPreference(preferences, "stopAutoplay", true, ::filtersChanged)
-    var ytGrayscale by BooleanPreference(preferences, "ytGrayscale", false, ::filtersChanged)
+    var hideYTRecommendations: Boolean by BooleanPreference(preferences, "hideYTRecommendations", true) {
+        _: Boolean -> filtersChanged()
+    }
+    var hideYTComments: Boolean by BooleanPreference(preferences, "hideYTComments", false) {
+        _: Boolean -> filtersChanged()
+    }
+    var blockYTAds: Boolean by BooleanPreference(preferences, "blockYTAds", true) {
+        _: Boolean -> filtersChanged()
+    }
+    var blockEndScreens: Boolean by BooleanPreference(preferences, "blockEndScreens", true) {
+        _: Boolean -> filtersChanged()
+    }
+    var stopAutoplay: Boolean by BooleanPreference(preferences, "stopAutoplay", true) {
+        _: Boolean -> filtersChanged()
+    }
+    var ytGrayscale: Boolean by BooleanPreference(preferences, "ytGrayscale", false) {
+        _: Boolean -> filtersChanged()
+    }
 
-    var blockIGAds by BooleanPreference(preferences, "blockIGAds", true, ::filtersChanged)
-    var hideIGStories by BooleanPreference(preferences, "hideIGStories", false, ::filtersChanged)
-    var hideIGComments by BooleanPreference(preferences, "hideIGComments", false, ::filtersChanged)
-    var hideIGHomeFeed by BooleanPreference(preferences, "hideIGHomeFeed", false, ::filtersChanged)
-    var hideIGReposts by BooleanPreference(preferences, "hideIGReposts", false, ::filtersChanged)
-    var hideIGExplore by BooleanPreference(preferences, "hideIGExplore", true, ::filtersChanged)
-    var hideIGSuggested by BooleanPreference(preferences, "hideIGSuggested", true, ::filtersChanged)
+    var blockIGAds: Boolean by BooleanPreference(preferences, "blockIGAds", true) {
+        _: Boolean -> filtersChanged()
+    }
+    var hideIGStories: Boolean by BooleanPreference(preferences, "hideIGStories", false) {
+        _: Boolean -> filtersChanged()
+    }
+    var hideIGComments: Boolean by BooleanPreference(preferences, "hideIGComments", false) {
+        _: Boolean -> filtersChanged()
+    }
+    var hideIGHomeFeed: Boolean by BooleanPreference(preferences, "hideIGHomeFeed", false) {
+        _: Boolean -> filtersChanged()
+    }
+    var hideIGReposts: Boolean by BooleanPreference(preferences, "hideIGReposts", false) {
+        _: Boolean -> filtersChanged()
+    }
+    var hideIGExplore: Boolean by BooleanPreference(preferences, "hideIGExplore", true) {
+        _: Boolean -> filtersChanged()
+    }
+    var hideIGSuggested: Boolean by BooleanPreference(preferences, "hideIGSuggested", true) {
+        _: Boolean -> filtersChanged()
+    }
 
-    var intentionalEntryGateEnabled by BooleanPreference(preferences, "intentionalEntryGateEnabled", false)
-    var autoHideTopBarEnabled by BooleanPreference(
+    var intentionalEntryGateEnabled: Boolean by BooleanPreference(
+        preferences,
+        "intentionalEntryGateEnabled",
+        false
+    )
+    var autoHideTopBarEnabled: Boolean by BooleanPreference(
         preferences,
         "autoHideTopBarEnabled",
         true
-    ) { if (!autoHideTopBarEnabled) isTopBarCollapsed = false }
-    var backgroundAudioEnabled by BooleanPreference(preferences, "backgroundAudioEnabled", true) {
+    ) { enabled: Boolean -> if (!enabled) isTopBarCollapsed = false }
+    var backgroundAudioEnabled: Boolean by BooleanPreference(preferences, "backgroundAudioEnabled", true) {
+        _: Boolean ->
         syncBackgroundAudioService()
     }
-    var hardModeEnabled by BooleanPreference(preferences, "hardModeEnabled", false)
-    var sleepModeEnabled by BooleanPreference(preferences, "sleepModeEnabled", false)
-    var sleepStartHour by IntPreference(preferences, "sleepStartHour", 22)
-    var sleepEndHour by IntPreference(preferences, "sleepEndHour", 7)
-    var sessionCapMinutes by IntPreference(preferences, "sessionCapMinutes", 20)
+    var hardModeEnabled: Boolean by BooleanPreference(preferences, "hardModeEnabled", false)
+    var sleepModeEnabled: Boolean by BooleanPreference(preferences, "sleepModeEnabled", false)
+    var sleepStartHour: Int by IntPreference(preferences, "sleepStartHour", 22)
+    var sleepEndHour: Int by IntPreference(preferences, "sleepEndHour", 7)
+    var sessionCapMinutes: Int by IntPreference(preferences, "sessionCapMinutes", 20)
 
     var preferredYTStartPage by StringPreference(
         preferences,
@@ -463,7 +494,7 @@ class AppState(context: Context) {
         private val preferences: SharedPreferences,
         private val key: String,
         default: Boolean,
-        private val onChanged: (() -> Unit)? = null
+        private val onChanged: ((Boolean) -> Unit)? = null
     ) : kotlin.properties.ReadWriteProperty<Any?, Boolean> {
         private val state = mutableStateOf(preferences.getBoolean(key, default))
 
@@ -472,7 +503,7 @@ class AppState(context: Context) {
         override fun setValue(thisRef: Any?, property: KProperty<*>, value: Boolean) {
             state.value = value
             preferences.edit().putBoolean(key, value).apply()
-            onChanged?.invoke()
+            onChanged?.invoke(value)
         }
     }
 
